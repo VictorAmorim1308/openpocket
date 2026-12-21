@@ -37,6 +37,21 @@ try {
   await tile.click();
   await p.waitForTimeout(400);
   ok((await state()).preset.on[bi] === (was ? 0 : 1), `a block switched in the editor switches on the pedal (block ${bi})`);
+  // the board: only what is in use; + puts a pedal there, x takes it off; the AMP's capture is chosen on the AMP itself
+  const n0 = await p.locator("#tiles .tile").count(), on0 = (await state()).preset.on.filter(Boolean).length;
+  await p.locator("#tiles .addb").last().click();
+  const offered = await p.locator("#menu button").allTextContents();
+  ok(offered.length > 0 && offered.length + n0 === 6, `+ offers the pedals not on the board (${offered.join(", ")})`);
+  await p.locator("#menu button").first().click();
+  await p.waitForTimeout(500);
+  ok(await p.locator("#tiles .tile").count() === n0 + 1 && (await state()).preset.on.filter(Boolean).length === on0 + 1, "the chosen pedal is on the board, and on");
+  const added = Number(await p.locator("#tiles .tile.sel").getAttribute("data-b"));
+  await p.click(`#tiles .tile[data-b="${added}"] .rmb`);
+  await p.waitForTimeout(500);
+  const gone = await p.locator(`#tiles .tile[data-b="${added}"]`).count(), onAfter = (await state()).preset.on[added];
+  ok(gone === 0 && !onAfter, `x takes it off the board (and off) [${gone} ${onAfter}]`);
+  if (await p.locator("#tiles .g-amp").count() === 0) { await p.locator("#tiles .addb").last().click(); await p.locator("#menu button", { hasText: "BASS AMP" }).click(); await p.waitForTimeout(500); }
+  ok(await p.locator("#tiles .g-amp select.tsw").count() === 1 && await p.isHidden("#block .type"), "the AMP's capture is chosen on the AMP on the board");
   const lit = await p.evaluate(() => { const d = document.querySelector("#simdock canvas").getContext("2d").getImageData(0, 0, 240, 240).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) n++; return n; });
   ok(lit > 5000, "the dock shows the pedal's screen");
   ok(!errs.length, `no page errors ${errs.slice(0, 3).join(" | ")}`);

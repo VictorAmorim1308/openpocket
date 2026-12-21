@@ -249,20 +249,45 @@ body[data-view="sound"] #view-sound, body[data-view="models"] #view-models, body
   background: linear-gradient(#3a3a3a, #0d0d0d); box-shadow: 0 1px 2px oklch(0 0 none / 0.7); }
 .jack.in::after { inset-inline-start: 50%; }
 .jack.out::after { inset-inline-end: 50%; }
-.chain { display: flex; align-items: stretch; gap: 22px; }
+.chain { display: flex; align-items: stretch; gap: 0; }
+/* the cables between the pedals, each with a + to put a pedal there */
+.cable { position: relative; flex: 1 1 30px; min-inline-size: 30px; display: grid; place-items: center; }
+.cable::before { content: ""; position: absolute; inset-inline: 0; inset-block-start: calc(50% - 3px); block-size: 6px; border-radius: 3px;
+  background: linear-gradient(#3a3a3a, #0d0d0d); box-shadow: 0 1px 2px oklch(0 0 none / 0.7); }
+.addb { position: relative; z-index: 1; display: grid; place-items: center; inline-size: 24px; block-size: 24px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--surface); color: var(--dim); cursor: pointer; opacity: 0.75; transition: opacity 120ms, scale 120ms; }
+.addb .ic { inline-size: 14px; block-size: 14px; }
+.addb:hover, .addb:focus-visible { opacity: 1; scale: 1.15; color: var(--acc-ink); background: var(--acc); border-color: var(--acc); }
+.empty-board { flex: 1; display: flex; align-items: center; gap: 14px; min-block-size: 120px; color: var(--dim); font-weight: 600; }
+.empty-board .cable { flex: 0 0 60px; }
+.empty-board .addb { inline-size: 36px; block-size: 36px; opacity: 1; }
+/* the pedal's own chooser: its type, or the capture / IR it loads */
+.tile .tsw { inline-size: 100%; min-inline-size: 0; padding: 5px 8px; border: 0; border-block-start: 1px solid oklch(0 0 0 / 0.35); border-radius: 0;
+  background-color: color-mix(in oklch, var(--body) 55%, black); color: oklch(0.95 0 0); font: inherit; font-size: 0.75rem; font-weight: 700;
+  text-overflow: ellipsis; white-space: nowrap; overflow: hidden; cursor: pointer;
+  appearance: none; padding-inline-end: 22px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ddd' stroke-width='1.6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 8px center; background-size: 10px 6px; }
+.tile .tsw option, .tile .tsw optgroup { background: var(--surface); color: var(--ink); }
+.tile .tsw.one { display: block; text-align: center; cursor: default; opacity: 0.85; }
+.tile .tsw:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.tile.g-amp .tsw, .tile.g-cab .tsw { background-color: #0c0c0c; }
+/* x: off the board */
+.tile .rmb { position: absolute; z-index: 2; inset-block-start: -9px; inset-inline-end: -9px; display: grid; place-items: center; inline-size: 22px; block-size: 22px;
+  padding: 0; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--dim); cursor: pointer; opacity: 0; transition: opacity 120ms; }
+.tile .rmb .ic { inline-size: 12px; block-size: 12px; }
+.tile:hover .rmb, .tile:focus-within .rmb, .tile.sel .rmb { opacity: 1; }
+.tile .rmb:hover { background: var(--red, oklch(0.6 0.2 25)); color: white; border-color: transparent; }
 .chain[inert], .block[inert] { opacity: 0.55; }
-.tile { --body: color-mix(in oklch, var(--c) 78%, black); position: relative; flex: 1 1 0; min-inline-size: 0; display: grid;
-  grid-template-rows: minmax(0, 1fr) auto; min-block-size: 230px; border-radius: 14px; touch-action: pan-y; }
+.tile { --body: color-mix(in oklch, var(--c) 78%, black); position: relative; flex: 0 1 150px; min-inline-size: 104px; display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto; border-radius: 14px; touch-action: pan-y; }
 .tile:not(.on) { --body: color-mix(in oklch, var(--c) 22%, oklch(0.24 0.005 150)); }
-.tile + .tile::before { content: ""; position: absolute; inset-inline-end: 100%; inset-block-start: calc(50% - 3px); inline-size: 22px; block-size: 6px;
-  border-radius: 3px; background: linear-gradient(#3a3a3a, #0d0d0d); box-shadow: 0 1px 2px oklch(0 0 none / 0.7); }
-.tile .tsel { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 14px 10px 10px; border: 0;
+.tile .tsel { position: relative; display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 10px 8px 8px; border: 0;
   border-radius: 14px 14px 0 0; background: linear-gradient(170deg, color-mix(in oklch, var(--body) 88%, white), var(--body) 45%, color-mix(in oklch, var(--body) 80%, black));
   color: oklch(0.97 0 0); cursor: grab; box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.25), inset 0 -1px 0 oklch(0 0 0 / 0.3); }
-.tile .pw { display: grid; justify-items: center; align-content: center; gap: 6px; padding: 10px 6px 12px; border: 0; border-radius: 0 0 14px 14px;
+.tile .pw { display: grid; justify-items: center; align-content: center; gap: 4px; padding: 7px 6px 8px; border: 0; border-radius: 0 0 14px 14px;
   background: linear-gradient(color-mix(in oklch, var(--body) 80%, black), color-mix(in oklch, var(--body) 60%, black)); color: oklch(0.85 0 0);
   font-size: 0.625rem; font-weight: 800; letter-spacing: 0.1em; cursor: pointer; }
-.tile .pw i { inline-size: 40px; block-size: 40px; border-radius: 50%;
+.tile .pw i { inline-size: 30px; block-size: 30px; border-radius: 50%;
   background: radial-gradient(circle at 40% 35%, #f4f4f4, #a8a8a8 45%, #5d5d5d 70%, #2b2b2b 72%, #8a8a8a 80%, #3a3a3a);
   box-shadow: 0 3px 6px oklch(0 0 none / 0.6); }
 .tile .pw:active i { scale: 0.94; }
@@ -272,26 +297,26 @@ body[data-view="sound"] #view-sound, body[data-view="models"] #view-models, body
 .tile .screws::after { inset-inline-end: 8px; }
 .tile .led { inline-size: 10px; block-size: 10px; border-radius: 50%; background: #3a0b0b; box-shadow: inset 0 1px 2px #000; flex: none; }
 .tile.on .led { background: radial-gradient(circle at 40% 35%, #ffd6d6, #ff2b2b 60%); box-shadow: 0 0 10px 2px #ff3030aa; }
-.tile .dials { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 12px; }
+.tile .dials { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 10px; }
 .tile .dial { display: grid; justify-items: center; gap: 3px; }
-.tile .dial i { position: relative; inline-size: 30px; block-size: 30px; border-radius: 50%;
+.tile .dial i { position: relative; inline-size: 26px; block-size: 26px; border-radius: 50%;
   background: radial-gradient(circle at 40% 35%, #4a4a4a, #111 70%); box-shadow: 0 2px 4px oklch(0 0 none / 0.6), inset 0 0 0 2px #2a2a2a;
   rotate: calc(-135deg + var(--v) * 2.7deg); transition: rotate 120ms; }
-.tile .dial i::after { content: ""; position: absolute; inset-inline-start: calc(50% - 1px); inset-block-start: 3px; inline-size: 2px; block-size: 10px; border-radius: 1px; background: #f2f2f2; }
+.tile .dial i::after { content: ""; position: absolute; inset-inline-start: calc(50% - 1px); inset-block-start: 3px; inline-size: 2px; block-size: 8px; border-radius: 1px; background: #f2f2f2; }
 .tile small { font-size: 0.5625rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.85; }
-.tile .plate { margin-block-start: auto; display: grid; justify-items: center; gap: 2px; inline-size: 100%; padding: 6px 6px; border-radius: 6px;
+.tile .plate { margin-block-start: auto; display: grid; justify-items: center; gap: 2px; inline-size: 100%; padding: 4px 6px; border-radius: 6px;
   background: oklch(0.12 0 0 / 0.55); box-shadow: inset 0 1px 2px oklch(0 0 0 / 0.6); }
 .tile .tl { font-weight: 900; font-size: 0.875rem; letter-spacing: 0.06em; line-height: 1.1; text-align: center; }
 .tile .tt { max-inline-size: 100%; font-size: 0.6875rem; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
 /* the EQ: a graphic EQ's sliders */
-.tile .slds { display: flex; gap: 2px; block-size: 96px; }
+.tile .slds { display: flex; gap: 2px; block-size: 70px; }
 .tile .sld { display: grid; grid-template-rows: 1fr auto; justify-items: center; gap: 4px; inline-size: 22px; }
 .tile .sld small { font-size: 0.5rem; letter-spacing: 0; }
 .tile .sld i { position: relative; inline-size: 4px; border-radius: 2px; background: #0b0b0b; box-shadow: 0 0 0 1px oklch(1 0 0 / 0.15); }
 .tile .sld i::after { content: ""; position: absolute; inset-inline-start: -7px; inset-block-end: calc(var(--v) * 1% - 5px); inline-size: 18px; block-size: 10px; border-radius: 2px;
   background: linear-gradient(#f2f2f2, #9c9c9c); box-shadow: 0 1px 3px #000; transition: inset-block-end 120ms; }
 /* the AMP: a head. Tolex, a brushed faceplate of knobs, a power switch and its jewel */
-.tile.g-amp { flex-grow: 1.9; align-self: center; min-block-size: 0; }
+.tile.g-amp { flex-basis: 290px; min-inline-size: 190px; align-self: center; }
 .tile.g-amp .dials { flex-wrap: nowrap; }
 .tile.g-amp .tsel { padding: 12px; border-radius: 10px 10px 0 0; justify-content: flex-start;
   background: repeating-linear-gradient(45deg, #1c1c1c 0 2px, #151515 2px 4px); box-shadow: inset 0 0 0 3px #2c2c2c; }
@@ -305,14 +330,14 @@ body[data-view="sound"] #view-sound, body[data-view="models"] #view-models, body
 .tile.g-amp .pw i { inline-size: 16px; block-size: 16px; background: radial-gradient(circle at 40% 35%, #ff9d9d, #7a0a0a 60%); box-shadow: inset 0 0 0 2px #444; }
 .tile.g-amp.on .pw i { background: radial-gradient(circle at 40% 35%, #fff0f0, #ff2020 60%); box-shadow: 0 0 12px 3px #ff2a2a99, inset 0 0 0 2px #666; }
 /* the CAB: a cabinet. Its grille, four speakers behind it, the badge */
-.tile.g-cab { flex-grow: 1.5; }
+.tile.g-cab { flex-basis: 200px; min-inline-size: 140px; }
 .tile.g-cab .tsel { padding: 10px; border-radius: 8px 8px 0 0; background: #141414; box-shadow: inset 0 0 0 4px #262626; }
 .tile.g-cab .grille { flex: 1; inline-size: 100%; display: grid; grid-template-columns: 1fr 1fr; place-items: center; gap: 6px; padding: 8px; border-radius: 4px;
   background: repeating-linear-gradient(45deg, #2b2b2b 0 1px, #1a1a1a 1px 3px), repeating-linear-gradient(-45deg, #2b2b2b 0 1px, transparent 1px 3px); }
-.tile.g-cab .grille i { inline-size: min(54px, 80%); aspect-ratio: 1; border-radius: 50%;
+.tile.g-cab .grille i { inline-size: min(44px, 80%); aspect-ratio: 1; border-radius: 50%;
   background: radial-gradient(circle, #3a3a3a 0 14%, #0c0c0c 16% 55%, #262626 58% 66%, #0a0a0a 70%); opacity: 0.9; }
 .tile.g-cab.on .grille i { background: radial-gradient(circle, color-mix(in oklch, var(--c) 60%, #333) 0 14%, #0c0c0c 16% 55%, #2c2c2c 58% 66%, #0a0a0a 70%); }
-.tile.g-cab .plate { position: absolute; inset-block-end: 16px; inline-size: auto; max-inline-size: calc(100% - 32px); padding: 4px 10px;
+.tile.g-cab .plate { position: absolute; inset-block-end: 14px; inline-size: auto; max-inline-size: calc(100% - 32px); padding: 4px 10px;
   background: linear-gradient(#d9d9d9, #8f8f8f); color: #111; box-shadow: 0 1px 3px #000; }
 .tile.g-cab .pw { grid-auto-flow: column; gap: 8px; border-radius: 0 0 8px 8px; background: #0e0e0e; }
 .tile.g-cab .pw i { inline-size: 10px; block-size: 10px; background: #2a0808; box-shadow: none; }
@@ -333,13 +358,14 @@ body[data-view="sound"] #view-sound, body[data-view="models"] #view-models, body
 @container (max-width: 760px) {
   .jack { display: none; }
   .chain { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 10px; }
-  .tile + .tile::before { display: none; }
-  .tile { min-block-size: 170px; }
+  .tile, .tile.g-amp, .tile.g-cab { min-inline-size: 0; }
+  .cable { display: none; }
+  .cable:last-child { display: grid; min-block-size: 90px; border: 1px dashed var(--line); border-radius: 14px; }
+  .cable:last-child::before { display: none; }
   .tile .tl { font-size: 0.75rem; }
   .tile.g-amp .tl { font-size: 1rem; }
-  .tile .pw i { inline-size: 30px; block-size: 30px; }
 }
-@container (max-width: 420px) { .tile .dials, .tile .slds { display: none; } .tile { min-block-size: 130px; } }
+@container (max-width: 420px) { .tile .dials, .tile .slds { display: none; } }
 .hint { margin-block: 8px 16px; font-size: 0.8125rem; color: var(--faint); }
 .comparing .hint { color: var(--ink); font-weight: 600; }
 

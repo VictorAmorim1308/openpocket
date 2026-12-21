@@ -57,7 +57,7 @@ function moveBlock(b, d) {
   if (comparing()) return;
   const o = [...app.st.preset.order], i = o.indexOf(b);
   let j = i + d;
-  while (j >= 0 && j < o.length && blk(o[j]).used === false) j += d;   // (OpenPocket Bass: past the blocks not shown)
+  while (j >= 0 && j < o.length && !inUse(o[j])) j += d;   // (past the blocks not on the board)
   if (j < 0 || j >= o.length) return;
   [o[i], o[j]] = [o[j], o[i]];
   sendOrder(o).then(() => document.querySelector(`.tile[data-b="${b}"] .tsel`)?.focus());
@@ -118,20 +118,100 @@ function tileFollows(b, k, v) {
   if (el) el.style.setProperty("--v", v);
   else if (k === 0) renderTiles();
 }
+// ---- what the board shows: the pedals in use. A block that is on; one switched off while on the board (it stays, dark,
+// to be switched back on: by the footswitch here or on the pedal); one just added with +. Another preset starts afresh.
+const board = { slot: -1, keep: new Set(), gone: -1 };   // (gone: the pedal just taken off, even if the focus is still on it)
+const inUse = (b) => blk(b).used !== false && (!!app.st.preset.on[b] || board.keep.has(b));
+function boardBlocks() {
+  const p = app.st.preset;
+  if (board.slot !== app.st.slot) { board.slot = app.st.slot; board.keep.clear(); }
+  return p.order.filter(inUse);
+}
+// + on a cable: the pedals not on the board, to put there
+function addMenu(anchor, at) {
+  const p = app.st.preset, shown = boardBlocks();
+  const free = p.order.filter((b) => blk(b).used !== false && !inUse(b));
+  menu(anchor, free.map((b) => ({ label: lookOf(blk(b))[1], run: () => addBlock(b, at, shown) })));
+}
+function addBlock(b, at, shown) {
+  if (comparing()) return undefined;
+  const o = app.st.preset.order.filter((x) => x !== b);
+  const i = at < shown.length ? o.indexOf(shown[at]) : o.indexOf(shown[shown.length - 1]) + 1;
+  o.splice(shown.length ? i : 0, 0, b);
+  board.keep.add(b);
+  if (board.gone === b) board.gone = -1;
+  return act(async () => {
+    if (await app.ed.order(o) === 0) app.st.preset.order = o;
+    app.st.preset.on[b] = await app.ed.setOn(b, true);
+    await sync();
+    setFocus(b);
+  });
+}
+// x on a pedal: off, and off the board
+function removeBlock(b) {
+  if (comparing()) return undefined;
+  board.keep.delete(b); board.gone = b;
+  lastBoard = lastBoard.filter((x) => x !== b);
+  return act(async () => {
+    app.st.preset.on[b] = await app.ed.setOn(b, false);
+    board.keep.delete(b);
+    await sync();
+    board.gone = b;
+    lastBoard = lastBoard.filter((x) => x !== b);
+    const left = boardBlocks();
+    if (app.focus === b && left.length) setFocus(left[0]);
+    else { renderTiles(); renderPage(); }
+  });
+}
+// the pedal's own chooser: its type (OCTAVE, COMP...), or the capture / IR it loads (AMP, CAB)
+function chooser(p, b) {
+  const B = blk(b), T = typeOf(p, b), prm = T.params[0], opts = prm ? paramChoices(b, p.type[b], 0, prm) : null;
+  if (B.types.length > 1 && B.fixed < 0) {
+    const sel = h("select", { class: "tsw", "aria-label": `${B.name} type`, onchange: () => setType(b, +sel.value) },
+      B.types.map((t, i) => h("option", { value: i, text: t.name })));
+    sel.value = p.type[b];
+    return sel;
+  }
+  if (opts && opts[0] && opts[0].index !== undefined) {
+    const sel = h("select", { class: "tsw", "aria-label": `${B.name}: ${prm.name}`, onchange: () => { sendParam(b, 0, +sel.value); renderPage(); } },
+      opts.filter((o) => o.slot >= 0 || (app.nam.models[o.index] && app.nam.models[o.index].used))
+        .map((o) => h("option", { value: o.value, text: o.tag ? `${o.tag} ${o.empty ? "empty" : o.label}` : o.label, disabled: !!o.empty })));
+    sel.value = optionOf(opts, p.p[b][0]).value;
+    return sel;
+  }
+  return h("span", { class: "tsw one", text: modelOf(p, b) });
+}
+let lastBoard = [];
 function renderTiles() {
   const box = $("tiles"), p = app.st.preset, had = box.contains(document.activeElement);
+  // a pedal switched off (here or on the pedal) stays on the board
+  if (board.slot === app.st.slot) for (const b of lastBoard) if (!p.on[b] && blk(b).used !== false) board.keep.add(b);
+  // the block the pedal (or this page) is on shows even when off, as on the pedal's screen
+  if (app.focus !== board.gone && app.st.focus !== board.gone) board.gone = -1;   // (the pedal moved on too: chosen again, it comes back)
+  if (app.focus !== board.gone && blk(app.focus) && blk(app.focus).used !== false) boardBlocks() && board.keep.add(app.focus);
+  const shown = boardBlocks();
+  lastBoard = shown;
+  const free = p.order.some((b) => blk(b).used !== false && !inUse(b));
   box.textContent = "";
-  const shown = p.order.filter((b) => blk(b).used !== false);   // OpenPocket Bass: the blocks taken out are not shown
+  const plus = (at) => {
+    const add = h("button", { type: "button", class: "addb", "aria-label": at < shown.length ? `Add a pedal before ${blk(shown[at]).name}` : "Add a pedal at the end", "aria-haspopup": "menu", title: "Add a pedal here" }, icon("plus"));
+    add.onclick = () => addMenu(add, at);
+    add.hidden = !free;
+    return h("span", { class: "cable" }, add);
+  };
+  if (!shown.length) box.append(h("span", { class: "empty-board" }, plus(0), h("span", { text: "No pedals on: add one with +" })));
   shown.forEach((b, i) => {
     const B = blk(b), is = !!p.on[b], sel = b === app.focus;
     const [kind, title] = lookOf(B), model = modelOf(p, b);
     const tsel = h("button", { type: "button", class: "tsel", tabIndex: sel ? 0 : -1, "aria-pressed": sel ? "true" : "false",
-      "aria-label": `${B.name}, ${model}, ${is ? "on" : "off"}, ${i + 1} of ${shown.length}`, "aria-keyshortcuts": "Space Alt+ArrowLeft Alt+ArrowRight" },
-      ...gear(p, b, kind), h("span", { class: "plate" }, h("span", { class: "tl", text: title }),
-        title.includes(model) || model.includes(title) ? null : h("span", { class: "tt", text: model })));
+      "aria-label": `${B.name}, ${model}, ${is ? "on" : "off"}, ${i + 1} of ${shown.length}`, "aria-keyshortcuts": "Space Alt+ArrowLeft Alt+ArrowRight Delete" },
+      ...gear(p, b, kind), h("span", { class: "plate" }, h("span", { class: "tl", text: title })));
     const pw = h("button", { type: "button", class: "pw", tabIndex: -1, role: "switch", "aria-checked": is ? "true" : "false", "aria-label": `${B.name} ${is ? "on" : "off"}` },
       h("i"), h("span", { text: is ? "ON" : "OFF" }));
-    const t = h("div", { class: `tile g-${kind}${is ? " on" : ""}${sel ? " sel" : ""}${dragging && dragging.b === b ? " drag" : ""}`, "data-b": b, style: `--c:${B.color}` }, tsel, pw, h("i", { class: "share" }));
+    const rm = h("button", { type: "button", class: "rmb", tabIndex: -1, "aria-label": `Take ${B.name} off the board`, title: "Take it off the board" }, icon("x"));
+    rm.onclick = () => removeBlock(b);
+    const t = h("div", { class: `tile g-${kind}${is ? " on" : ""}${sel ? " sel" : ""}${dragging && dragging.b === b ? " drag" : ""}`, "data-b": b, style: `--c:${B.color}` },
+      tsel, chooser(p, b), pw, rm, h("i", { class: "share" }));
     pw.onclick = () => toggle(b);
     tsel.onpointerdown = (e) => startDrag(e, t, b);
     tsel.onkeydown = (e) => {
@@ -139,17 +219,20 @@ function renderTiles() {
       if (d && e.altKey) { e.preventDefault(); moveBlock(b, d); }
       else if (d) { e.preventDefault(); const n = shown[i + d]; if (n !== undefined) { setFocus(n); document.querySelector(`.tile[data-b="${n}"] .tsel`)?.focus(); } }
       else if (e.key === " ") { e.preventDefault(); toggle(b); }
-      else if (e.key === "Enter") { e.preventDefault(); $("type").focus(); }
+      else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeBlock(b); }
+      else if (e.key === "Enter") { e.preventDefault(); $("params").querySelector("input, select, button")?.focus(); }
     };
     tsel.onclick = (e) => { if (e.detail === 0) setFocus(b); };      // (a pointer's click is the end of startDrag)
-    box.append(t);
+    if (i === 0) box.append(plus(0));
+    box.append(t, plus(i + 1));
   });
+  $("block").hidden = !shown.length;
   if (had) box.querySelector(".tile.sel .tsel")?.focus();
   renderShares();
 }
 function renderShares() {
   const prof = app.ping && app.ping.prof;
-  for (const t of $("tiles").children) {
+  for (const t of $("tiles").querySelectorAll(".tile")) {
     const v = prof ? prof[+t.dataset.b] || 0 : 0;
     t.querySelector(".share").style.width = `${Math.min(100, v * 2)}%`;
     t.title = prof && v ? `${blk(+t.dataset.b).name}: ${v} % of the processor` : "";
@@ -177,7 +260,7 @@ function startDrag(e, el, b) {
     place(ev);
     // the tile under the pointer: the dragged block takes its place
     let best = -1, bd = 1e9;
-    [...$("tiles").children].forEach((t) => { const r = t.getBoundingClientRect(); const d = Math.hypot(ev.clientX - (r.left + r.width / 2), ev.clientY - (r.top + r.height / 2)); if (d < bd) { bd = d; best = order.indexOf(Number(t.dataset.b)); } });
+    [...$("tiles").querySelectorAll(".tile")].forEach((t) => { const r = t.getBoundingClientRect(); const d = Math.hypot(ev.clientX - (r.left + r.width / 2), ev.clientY - (r.top + r.height / 2)); if (d < bd) { bd = d; best = order.indexOf(Number(t.dataset.b)); } });
     const cur = order.indexOf(b);
     if (best >= 0 && best !== cur) { order.splice(cur, 1); order.splice(best, 0, b); app.st.preset.order = [...order]; renderTiles(); }
   };
@@ -222,7 +305,7 @@ function renderPage(fromPush) {
   $("block").style.setProperty("--c", B.color);
   $("block").classList.toggle("off", !is);
   $("bname").textContent = B.name;
-  const pos = p.order.indexOf(b), shown = p.order.filter((x) => blk(x).used !== false);   // (OpenPocket Bass: the blocks in the chain)
+  const pos = p.order.indexOf(b), shown = boardBlocks();   // (the pedals on the board)
   $("bpos").textContent = `${shown.indexOf(b) + 1} of ${shown.length} in the chain`;
   const sw = $("onoff");
   sw.setAttribute("aria-checked", is ? "true" : "false");
@@ -240,7 +323,7 @@ function renderPage(fromPush) {
   sel.setAttribute("aria-label", `${B.name} type`);
   const one = B.types.length < 2 || B.fixed >= 0;   // (OpenPocket Bass: AMP is NAM, CAB is USER IR)
   sel.disabled = one; $("tprev").disabled = one; $("tnext").disabled = one;
-  $("block").querySelector(".type").hidden = B.fixed >= 0;   // (a block of one type has no type row, as on the pedal)
+  $("block").querySelector(".type").hidden = true;   // (the type, the capture, the IR: chosen on the pedal on the board)
 
   const box = $("params");
   const names = (T.params[0] && T.params[0].texts ? T.params[0].texts.join("|") : "");     // (the slots' names change)
@@ -267,7 +350,11 @@ function renderPage(fromPush) {
       const step = (d) => h("button", { type: "button", class: "nudge", tabIndex: -1, "aria-label": `${param.name} ${d < 0 ? "down" : "up"} one step`,
         onclick: () => { const v = Math.max(0, Math.min(100, +ctl.value + d)); ctl.value = v; showVal(k); sendParam(b, k, v); renderGraph(); } }, icon(d < 0 ? "minus" : "plus"));
       if (ctl.type === "range") knobsOf(box).append(knobCell(param.name, id, ctl, step, isBipolar(param)));
-      else box.append(h("div", { class: "prm one" }, h("label", { for: ctl.tagName === "SELECT" ? id : null, text: param.name }), ctl));
+      else {
+        const row = h("div", { class: "prm one" }, h("label", { for: ctl.tagName === "SELECT" ? id : null, text: param.name }), ctl);
+        row.hidden = k === 0 && !!opts && opts[0].index !== undefined && B.fixed >= 0;   // (the capture / the IR: chosen on the pedal on the board)
+        box.append(row);
+      }
     });
     if (!T.params.length) box.append(h("p", { class: "dim", text: "This type has no settings." }));
     if (ampLevel(b)) {   // OpenPocket Bass: the AMP's LEVEL, kept in the SFX block (not in the chain)

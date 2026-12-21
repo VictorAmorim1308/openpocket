@@ -120,7 +120,9 @@ ok(true, "a pedal plugged in afterwards is found without another click");
 ok(/PocketX · OpenPocket v39/.test(await text("#status")), `status: ${await text("#status")}`);
 ok(await page.locator("#list .row").count() === 52, "52 presets listed");
 ok(await page.inputValue("#name") === "TWIN CLEAN" && await text("#num") === "01", "header: 01 TWIN CLEAN");
-ok(await page.locator("#tiles .tile").count() === 12, "12 blocks in the chain");
+const on0 = (await pedalState()).on, f0 = (await pedalState()).focus;
+const board0 = on0.map((v, i) => v || i === f0 ? i : -1).filter((i) => i >= 0);
+ok(await page.locator("#tiles .tile").count() === board0.length, `the board shows the blocks that are on (and the one the pedal is on): ${board0.length}`);
 await page.waitForFunction(() => /42%/.test(document.getElementById("loadv").textContent), null, { timeout: 4000 }).catch(() => {});
 ok(/42%/.test(await text("#loadv")) && await page.getAttribute("#load", "data-level") === "ok", "top bar: the DSP load (PING)");
 await page.waitForFunction(() => /TWIN/.test(document.querySelector("#ps0 .sum").textContent), null, { timeout: 8000 }).catch(() => {});
@@ -171,22 +173,34 @@ await page.waitForFunction(() => /DELAY/.test(document.getElementById("bname").t
 ok(/DELAY/.test(await text("#bname")), "the DLY button on the pedal opens the delay in the page");
 
 // ---- type, on/off, order ----
-await page.selectOption("#type", "3");
+ok(await page.locator('#tiles .tile[data-b="9"]').count() === 1, "the block the pedal is on shows on the board, even off");
+ok(await page.isHidden("#block .type"), "the type is chosen on the pedal on the board, not in the settings below");
+await page.selectOption('#tiles .tile[data-b="9"] .tsw', "3");
 await sleep(200);
-ok((await pedalState()).type[9] === 3, "type chosen in the page -> the pedal");
-await page.click("#tnext");
+ok((await pedalState()).type[9] === 3, "type chosen on the board's pedal -> the pedal");
+await page.selectOption('#tiles .tile[data-b="9"] .tsw', "4");
 await sleep(200);
-ok((await pedalState()).type[9] === 4, "the > button: next type");
+ok((await pedalState()).type[9] === 4, "and another");
 ok(await page.locator("#p3").evaluate((e) => e.tagName) === "SELECT" && await page.locator("#p3 option").count() === 7, "a setting with named values (SPACE ECHO's HEADS: 1, 2, 1+2 ... ALL) is a list of them");
 const wasOn = (await pedalState()).on[9];
 await page.click("#onoff");
 await sleep(200);
 ok((await pedalState()).on[9] === (wasOn ? 0 : 1) && await page.getAttribute("#onoff", "aria-checked") === (wasOn ? "false" : "true"), "the block's switch: on/off, and it says so");
+// + on a cable: the blocks not on the board, to put there
+if (await page.locator('#tiles .tile[data-b="8"]').count() === 0) {
+  await page.locator("#tiles .addb").last().click();
+  ok(await page.locator("#menu button", { hasText: "MODULATION" }).count() === 1, "+ lists the blocks not on the board");
+  await page.locator("#menu button", { hasText: "MODULATION" }).click();
+  await sleep(300);
+  const st = await pedalState(), dom = await page.$$eval("#tiles .tile", (ts) => ts.map((t) => +t.dataset.b));
+  ok(st.on[8] === 1 && dom[dom.length - 1] === 8 && st.order.filter((b) => dom.includes(b)).join() === dom.join(), "MODULATION added at the end of the board: on, and last on the pedal too");
+}
 const modOn = (await pedalState()).on[8];
 await page.click('#tiles .tile[data-b="8"] .pw');
 await sleep(200);
 ok((await pedalState()).on[8] === (modOn ? 0 : 1) && new RegExp(modOn ? "OFF" : "ON").test(await text('#tiles .tile[data-b="8"] .pw')), `the switch on the MOD block switches it ${modOn ? "off" : "on"} (and reads ${modOn ? "OFF" : "ON"})`);
-const before = (await pedalState()).order;
+const domOrder = () => page.$$eval("#tiles .tile", (ts) => ts.map((t) => +t.dataset.b));
+const before = await domOrder();
 const t0 = await page.locator("#tiles .tile").nth(0).boundingBox();
 const t3 = await page.locator("#tiles .tile").nth(3).boundingBox();
 await page.mouse.move(t0.x + t0.width / 2, t0.y + 14);
@@ -196,13 +210,13 @@ await page.mouse.move(t3.x + t3.width / 2, t3.y + 14, { steps: 10 });
 await shot("editor_3_drag.png");
 await page.mouse.up();
 await sleep(300);
-const after = (await pedalState()).order;
-ok(after[3] === before[0] && after[0] === before[1], `drag GT to the 4th place: the pedal's order ${after.join(",")}`);
+const after = await domOrder(), pAfter = (await pedalState()).order;
+ok(after[3] === before[0] && after[0] === before[1] && pAfter.filter((b) => after.includes(b)).join() === after.join(), `drag the first pedal to the 4th place: the pedal's order ${pAfter.join(",")}`);
 await page.click('#tiles .tile[data-b="9"] .tsel');
 await page.click("#mvl");
 await sleep(250);
-const a2 = (await pedalState()).order;
-ok(a2.indexOf(9) === after.indexOf(9) - 1, "the earlier button: the delay one place earlier");
+const a2 = await domOrder();
+ok(a2.indexOf(9) === after.indexOf(9) - 1, "the earlier button: the delay one place earlier on the board");
 // the chain by keyboard: arrows choose, Space switches, Alt + arrows move
 await page.focus('#tiles .tile[data-b="9"] .tsel');
 await page.keyboard.press("ArrowRight");
@@ -215,11 +229,11 @@ await sleep(200);
 ok((await pedalState()).on[nextB] === (onB ? 0 : 1), "keyboard: Space switches the block");
 await page.keyboard.press("Alt+ArrowRight");
 await sleep(300);
-const a3 = (await pedalState()).order;
+const a3 = await domOrder();
 ok(a3.indexOf(nextB) === a2.indexOf(nextB) + 1, "keyboard: Alt + right arrow moves the block one place later");
 // a setting with two named values is a pair of buttons (the rotary's SPEED)
 await page.click('#tiles .tile[data-b="8"] .tsel');
-await page.selectOption("#type", { label: "ROTARY" });
+await page.selectOption('#tiles .tile[data-b="8"] .tsw', { label: "ROTARY" });
 await sleep(250);
 ok(await page.locator("#p0").getAttribute("role") === "radiogroup", "ROTARY's SPEED (SLOW / FAST) is two buttons");
 await page.locator("#p0 button", { hasText: "FAST" }).click();
@@ -420,7 +434,7 @@ const free = (kind, slot) => page.locator(`#${kind}list .cell.empty[data-slot="$
   // a preset that plays U01
   await go("sound");
   await page.click('#tiles .tile[data-b="5"] .tsel');
-  await page.selectOption("#type", { label: "NAM" });
+  await page.selectOption('#tiles .tile[data-b="5"] .tsw', { label: "NAM" });
   await sleep(200);
   ok(/U01\s+PAGE AMP/.test(await text("#p0")) && await page.locator('#p0 option:disabled').count() === 14, "the AMP block's MODEL list: your captures by slot, the empty slots not selectable");
   await pickOpt("#p0", /^U01\s+PAGE AMP$/);
