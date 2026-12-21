@@ -1324,6 +1324,7 @@ int32_t *px_nam_scratch(void)
 }
 /* model m into the network: factory weights straight from flash, a user slot through the ring memory (free until
  * pxn_load clears it). 0 = loaded. */
+int px_nam_users_off;                                   /* the firmware's safe mode: a capture that fails at start-up is not loaded again */
 static int nam_load(int m, float *level_db)
 {
     const float *w = 0;
@@ -1334,7 +1335,7 @@ static int nam_load(int m, float *level_db)
 #else
     if (m >= 0 && m < PX_NAM_NFACT) { w = PXN_FW[m]; *level_db = PXN_FLVL[m]; }
 #endif
-    else if (m >= PX_NAM_NFACT && m < PX_NAM_N) {
+    else if (m >= PX_NAM_NFACT && m < PX_NAM_N && !px_nam_users_off) {
         char nm[12];
         float *tmp = (float *)px_nam_r0;
         if (px_nam_user(m - PX_NAM_NFACT, nm, level_db, tmp)) w = tmp;

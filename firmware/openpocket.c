@@ -819,6 +819,8 @@ static void app_main(void)
     /* v40.5: from here (after the start-up check), CPU0's waits for CPU1 inside the network end as fm1_cpu1_wait's
      * do (px_audio.h dsp_lp_run: retired, LATE) */
     px_nam_lp_clock(b_ticks, FM1_CPU1_TIMEOUT_US * FM1_TICKS_PER_US);
+    px_nam_users_off = safe;             /* v42.1: in safe mode no capture loads (one that faults at start-up would fault
+                                          * safe mode too, and the pedal would never reach USB): the editor can then clear it */
     audio_start();                       /* guitar -> DSP engine -> output, amp enabled */
     leds_init();                         /* the button lights: all off loaded, then on (PC7 low), as stock */
     op_stage(ST_UI, "SCREEN...");

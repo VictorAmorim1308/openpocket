@@ -111,7 +111,8 @@ int         px_preset_count(void);
 /* NAM models: the MODEL knob (0..100) <-> model 0..PX_NAM_N-1 (factory first, then the user slots) */
 int         px_nam_model(int v);
 int         px_nam_knob(int model);
-int32_t    *px_nam_scratch(void);                    /* bench: the NAM ring memory as scratch (PXN_TEST_WORDS+) */
+int32_t    *px_nam_scratch(void);
+extern int  px_nam_users_off;                         /* 1: the user NAM slots load nothing (the firmware's safe mode) */                    /* bench: the NAM ring memory as scratch (PXN_TEST_WORDS+) */
 int         px_nam_check(uint32_t (*ticks)(void));    /* start-up: NAM routines checked, then (ticks given) its
                                                          fastest way to run chosen (1 = hand routines in use) */
 uint32_t    px_nam_tuned(int mode);                   /* that timing: ticks for 256 frames, by mode (0 = n/a) */
