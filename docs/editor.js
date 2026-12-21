@@ -5,6 +5,15 @@
 import { app, $, h, icon, on, emit, say, busy } from "./edcore.js";
 import { Editor } from "./pxedit.js";
 import { liveInputs } from "./pxports.js";
+
+// editor.html?sim=1: the pedal is the simulator running in this page (docs/sim/), in any browser, with no pedal
+const SIM = new URLSearchParams(location.search).has("sim");
+async function simMidi() {
+  const [{ simAccess }, { startDock }] = await Promise.all([import("./sim/webmidi.js"), import("./edsimdock.js")]);
+  startDock();
+  return simAccess();
+}
+const toSim = () => { location.href = `editor.html?sim=1${location.hash}`; };
 import { initPresets, loadBank, refreshSlots, refreshBank, stepPreset, save, comparing, compareSlotChanged, compareBeforeUnload } from "./edpresets.js";
 import { initSound } from "./edsound.js";
 import { initModels, loadAssets } from "./edmodels.js";
@@ -28,12 +37,12 @@ function setConn(c) {
 }
 async function connect() {
   if (connecting || app.conn === "ready") return;
-  if (!navigator.requestMIDIAccess) { setConn("unsupported"); return; }
+  if (!SIM && !navigator.requestMIDIAccess) { setConn("unsupported"); return; }
   connecting = true;
   const was = app.conn;
   try {
     if (was !== "lost") setConn("searching");
-    try { app.access = app.access || await navigator.requestMIDIAccess({ sysex: true }); }
+    try { app.access = app.access || (SIM ? await simMidi() : await navigator.requestMIDIAccess({ sysex: true })); }
     catch (_) { setConn("denied"); return; }
     app.access.onstatechange = onPorts;
     const e = new Editor(app.access);
@@ -111,6 +120,7 @@ const GATE = {
       h("li", {}, h("b", { text: "Press Connect. " }), "The browser asks to use MIDI devices: allow it."),
       h("li", {}, h("b", { text: "Play. " }), "Every change here sounds at once, and what you change on the pedal shows here.")),
     connectBtn("Connect"),
+    simBtn(),
     h("p", { class: "dim" }, "The pedal needs OpenPocket v32 or newer. ", h("a", { href: "./", text: "Install or update it" }), " first if it runs something older."),
     h("ul", { class: "what" },
       h("li", {}, h("b", { text: "Presets" }), "Browse, rename, reorder, copy and back up the 52 presets."),
@@ -121,7 +131,9 @@ const GATE = {
   unsupported: () => [
     h("h1", { text: "This browser cannot reach the pedal" }),
     h("p", {}, "The editor talks to the pedal over Web MIDI, which this browser does not have. Open this page in ", h("b", { text: "Chrome or Edge" }), " on a computer or an Android phone."),
-    h("p", { class: "dim" }, "Safari and browsers on iPhone and iPad have no Web MIDI. ", h("a", { href: "./", text: "Back to the installer" })),
+    h("p", {}, "On iPhone or iPad, open it in the ", h("b", { text: "MIDIWeb Browser" }), " app: Safari has no Web MIDI."),
+    simBtn(),
+    h("p", { class: "dim" }, h("a", { href: "./", text: "Back to the installer" })),
   ],
   denied: () => [
     h("h1", { text: "MIDI access was refused" }),
@@ -144,6 +156,7 @@ const GATE = {
         h("li", {}, "Does it run OpenPocket v32 or newer? ", h("a", { href: "./", text: "Install or update it" }), "."),
         h("li", { text: "Is another tab or program using it (the installer, a DAW)? Close that first." })),
       connectBtn("Try again"),
+      simBtn(),
       h("p", { class: "dim", text: "The editor also tries again by itself as soon as a device is plugged in." }),
     ];
   },
@@ -153,6 +166,7 @@ const GATE = {
     h("div", { class: "gate-bar" }, h("i", { id: "gatebar", style: `width:${Math.round(progress * 100)}%` })),
   ],
 };
+function simBtn() { return SIM ? null : h("button", { type: "button", class: "btn big", onclick: toSim }, "Try it on the simulated pedal"); }
 function connectBtn(text) { return h("button", { type: "button", class: "btn primary big", id: "connect", onclick: connect }, icon("usb"), ` ${text}`); }
 function renderGate() {
   const g = $("gate"), build = GATE[app.conn];
@@ -239,8 +253,9 @@ addEventListener("keydown", (e) => {
   else if (e.key === "]") stepPreset(1);
 });
 setView(location.hash.slice(1) || "sound", false);
-setConn(navigator.requestMIDIAccess ? "idle" : "unsupported");
+setConn(SIM || navigator.requestMIDIAccess ? "idle" : "unsupported");
+if (SIM) connect();
 // a pedal this page was already allowed to use: no need to press Connect again
-if (navigator.permissions && navigator.requestMIDIAccess) {
+else if (navigator.permissions && navigator.requestMIDIAccess) {
   navigator.permissions.query({ name: "midi", sysex: true }).then((s) => { if (s.state === "granted" && app.conn === "idle") connect(); }, () => { });
 }

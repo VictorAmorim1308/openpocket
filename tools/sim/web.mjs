@@ -21,13 +21,13 @@ const cc = spawnSync(process.env.CC_WASM || "clang", ["--target=wasm32-wasi", "-
 if (cc.error || cc.status !== 0) { console.error("edsim.wasm did not build (clang, wasi-libc)"); process.exit(1); }
 
 const rel = (s) => s.replaceAll('"/sim/', '"./').replaceAll("'/sim/", "'./").replaceAll('"/loops/', '"./loops/');
-for (const f of ["pedal-audio.js", "pedal-input.js", "pedal-worklet.js", "px-engine.js", "px_engine.wasm", "web-host.js"]) {
+for (const f of ["pedal-audio.js", "pedal-input.js", "pedal-worklet.js", "px-engine.js", "px_engine.wasm", "web-host.js", "webmidi.js"]) {
   const src = join(SIM, f);
   if (f.endsWith(".js")) writeFileSync(join(OUT, f), rel(readFileSync(src, "utf8")));
   else cpSync(src, join(OUT, f));
 }
 let page = rel(readFileSync(join(SIM, "pedal.html"), "utf8"));
-page = page.replace(/<nav>[\s\S]*?<\/nav>/, '<nav><a href="../index.html">Instalar na pedaleira</a> <a href="../editor.html">Editor</a> ' +
+page = page.replace(/<nav>[\s\S]*?<\/nav>/, '<nav><a href="../index.html">Instalar na pedaleira</a> <a href="../editor.html?sim=1">Editor (simulado)</a> ' +
   '<a href="#" id="simreset" title="Apaga os presets salvos neste simulador">Zerar o simulador</a></nav>');
 page = page.replace('import { PedalAudio, dbfs } from "./pedal-audio.js";',
   'import { resetFlash } from "./web-host.js";\ndocument.getElementById("simreset").onclick = (e) => { e.preventDefault(); if (confirm("Apagar os presets salvos no simulador?")) resetFlash(); };\nimport { PedalAudio, dbfs } from "./pedal-audio.js";');

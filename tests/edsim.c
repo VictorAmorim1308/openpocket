@@ -57,7 +57,11 @@
 static uint8_t nor[0x100000];
 #define FL_IN(off, n, lo, hi) ((uint32_t)(off) >= (lo) && (uint32_t)(off) <= (hi) && (uint32_t)(n) <= (hi) - (uint32_t)(off))
 #define OP_VERSION "v39"
+#if defined(EDSIM_WASM) && PX_BASS
+static const char *FELUCCA_ID_PTR = "BlackBox_939";   /* the site's simulator (docs/sim/): the OpenPocket Bass pedal */
+#else
 static const char *FELUCCA_ID_PTR = "PocketX_939";
+#endif
 
 static uint32_t ms_now(void)
 {

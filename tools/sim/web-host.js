@@ -32,7 +32,8 @@ function lines() {
   let i;
   while ((i = out.indexOf("\n")) >= 0) {
     const ln = out.slice(0, i); out = out.slice(i + 1);
-    if (!ln.startsWith("#") || ln.startsWith("#port ")) continue;
+    if (!ln.startsWith("#")) { if (ln) midiOut(ln); continue; }
+    if (ln.startsWith("#port ")) continue;
     const sp = ln.indexOf(" "), word = sp < 0 ? ln.slice(1) : ln.slice(1, sp);
     waiters.get(word)?.shift()?.(sp < 0 ? "" : ln.slice(sp + 1));
   }
@@ -51,6 +52,23 @@ function ask(cmd, word = cmd.slice(1).split(" ")[0]) {
   return got;
 }
 function step() { if (X.ed_step()) dirty = true; }
+
+// ---- the pedal's USB MIDI, for the editor page (./webmidi.js): one SysEx per line in hex, both ways ----
+const listeners = new Set();
+function midiOut(hex) {
+  const data = Uint8Array.from(hex.match(/../g) || [], (h) => parseInt(h, 16));
+  queueMicrotask(() => { for (const f of listeners) try { f(data); } catch (e) { console.error(e); } });
+}
+export function onMidi(f) { listeners.add(f); return () => listeners.delete(f); }
+export function sendMidi(bytes) {
+  const hex = Array.from(bytes, (b) => (b & 255).toString(16).padStart(2, "0")).join("");
+  if (hex.length >= 8192) throw new Error("message too long for the simulated pedal");
+  send(hex);
+  step();
+}
+// the screen (240 x 240 RGB565) and the pedal's controls, for a page that shows them (the editor's simulator dock)
+export function screenPixels() { step(); return new Uint16Array(mem.buffer, X.ed_fb(), 240 * 240).slice(); }
+export function press(control) { return ask(`#press ${control}`); }
 
 // ---- the flash, kept in this browser ----
 const DB = "openpocket-bass-sim";
