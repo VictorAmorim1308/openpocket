@@ -341,28 +341,32 @@ static void draw_info(int force)       /* the selected block: label, model (v42:
 }
 
 #if PX_BASS
-/* ---- OpenPocket Bass PLAY: a pedalboard. The preset big at the top; the chain as six pedals (3 x 2, in the preset's
- * order, joined by cables), each with its LED, its model (the NAM capture, the IR's name...) and its main knob as a bar
- * (the EQ: its three bands); the input level under them. Every pedal is redrawn only when what it shows changed. ----
+/* ---- OpenPocket Bass PLAY: a pedalboard. The preset big at the top; under it only the pedals that are on, in the
+ * preset's order and joined by cables, each with its LED, its model (the NAM capture, the IR's name...) and its main knob
+ * as a bar (the EQ: its three bands); the input level under them. Up to three pedals stand in one row, tall, with a
+ * footswitch; four to six in two rows. The pedal the knob is on is shown even when it is off (dark), so that it can be
+ * switched on; moving a pedal (M_MOVE) shows them all. Every pedal is redrawn only when what it shows changed. ----
  *  +------------------------------+
  *  | VOL 80      [=] 72%   DSP 42%|
  *  | 07  SVT CLASSIC        EDITED|
  *  |-------------------------------|
- *  | [GATE  o]>[OCTAVE o]>[COMP  o]|
- *  | [EQ    o]>[AMP   o]>[CAB   o]|
+ *  |   [AMP    o]  >  [CAB    o]  |
+ *  |   [SVT     ]     [8X10    ]  |
+ *  |   [======  ]     [===     ]  |
+ *  |   [  (O)   ]     [  (O)   ]  |
  *  | IN ==========-------------   |
- *  | KNOB: BLOCK  PUSH: EDIT ...  |
  *  +------------------------------+ */
-#define BP_X0   3u
-#define BP_Y0   84u
-#define BP_W    74u
-#define BP_H    56u
-#define BP_DX   80u
-#define BP_DY   62u
+#define BP_TOP  80u                    /* the pedals' area (their selection rings 2 px outside it) */
+#define BP_BOT  204u
+#define BP_GAP  6u
+#define BP_WMAX 110u
 #define BP_MY   212u                   /* the input meter */
 #define BP_MX   30u
 #define BP_MW   204u
+typedef struct { uint8_t x, y, w, h; } bp_rect;
+static bp_rect bp_at[6];               /* where each shown pedal stands */
 static uint32_t bp_key[6];             /* what each pedal shows (0: not drawn) */
+static uint32_t bp_set;                /* which pedals are shown (0: none drawn yet) */
 static int bp_meter = -1;
 static const char *bp_label(int b)
 {
@@ -384,10 +388,37 @@ static void bp_model(int b, char *nm12)
     for (; i < 11 && tn[i]; i++) nm12[i] = tn[i];
     nm12[i] = 0;
 }
+static int bp_vis(uint8_t *v)          /* the pedals shown, in the preset's order: how many, into v */
+{
+    int n = 0;
+    for (int i = 0; i < PX_NBLK; i++) {
+        const int b = PRESET.order[i];
+        if (!px_block_used(b)) continue;
+        if (ui_mode == M_MOVE || PRESET.on[b] || (b == (int)ui_blk && !ui_pvol)) v[n++] = (uint8_t)b;
+    }
+    return n;
+}
+static void bp_layout(int n)           /* 1..3: one row of tall pedals; 4: 2 + 2, 5: 3 + 2, 6: 3 + 3 */
+{
+    const int rows = n > 3 ? 2 : 1;
+    const uint32_t rh = rows == 2 ? (BP_BOT - BP_TOP - BP_GAP) / 2u : BP_BOT - BP_TOP;
+    for (int r = 0, i = 0; r < rows; r++) {
+        const int c = rows == 1 ? n : r == 0 ? (n + 1) / 2 : n / 2;
+        uint32_t w = (234u - (uint32_t)(c - 1) * BP_GAP) / (uint32_t)c;
+        if (w > BP_WMAX) w = BP_WMAX;
+        const uint32_t x0 = (240u - (w * (uint32_t)c + BP_GAP * (uint32_t)(c - 1))) / 2u;
+        for (int k = 0; k < c; k++, i++) {
+            bp_at[i].x = (uint8_t)(x0 + (uint32_t)k * (w + BP_GAP)); bp_at[i].y = (uint8_t)(BP_TOP + (uint32_t)r * (rh + BP_GAP));
+            bp_at[i].w = (uint8_t)w; bp_at[i].h = (uint8_t)rh;
+            if (k) lcd_rect(bp_at[i].x - BP_GAP + 2u, bp_at[i].y + rh / 2u - 1u, BP_GAP - 4u, 3, C_LINE);   /* the cable */
+        }
+    }
+}
 static void bp_pedal(int i, int b)
 {
-    const uint32_t x = BP_X0 + (uint32_t)(i % 3) * BP_DX, y = BP_Y0 + (uint32_t)(i / 3) * BP_DY;
+    const uint32_t x = bp_at[i].x, y = bp_at[i].y, w = bp_at[i].w, h = bp_at[i].h;
     const int on = PRESET.on[b] != 0, sel = b == (int)ui_blk && !ui_pvol, mv = sel && ui_mode == M_MOVE, k = bp_main(b);
+    const int tall = h >= 100u, big = tall && w >= 100u;   /* one row: room for a footswitch; wide: the big label */
     const uint16_t col = BLK_COL[b], body = mv ? ui_dark(UI_ACC) : on ? ui_dark(col) : C_OFF;
     char nm[12];
     bp_model(b, nm);
@@ -400,13 +431,14 @@ static void bp_pedal(int i, int b)
     if (!key) key = 1;
     if (bp_key[i] == key) return;
     bp_key[i] = key;
-    ui_rbox(x - 2u, y - 2u, BP_W + 4u, BP_H + 4u, 6, sel ? WHT : UI_BG, UI_BG);   /* the selection ring (or nothing) */
-    ui_rbox(x, y, BP_W, BP_H, 6, body, sel ? WHT : UI_BG);
-    lcd_rect(x + 6u, y + 3u, BP_W - 12u, 2, on || mv ? col : ft_mix(col, C_OFF, 6));   /* the pedal's colour strip */
-    ft_box(x + 6u, y + 7u, BP_W - 22u, bp_label(b), &FT_SM, on || mv ? WHT : ft_mix(col, C_OFF, 11), body, 0);
-    ui_rbox(x + BP_W - 14u, y + 10u, 8, 8, 4, on ? col : ft_mix(UI_DIM, C_OFF, 6), body);   /* the LED */
-    ft_box(x + 6u, y + 23u, BP_W - 10u, nm, &FT_SM, on ? UI_TXT : UI_DIM, body, 0);
-    const uint32_t bx = x + 6u, bw = BP_W - 12u, by = y + 42u;
+    ui_rbox(x - 2u, y - 2u, w + 4u, h + 4u, 6, sel ? WHT : UI_BG, UI_BG);   /* the selection ring (or nothing) */
+    ui_rbox(x, y, w, h, 6, body, sel ? WHT : UI_BG);
+    lcd_rect(x + 6u, y + 3u, w - 12u, 2, on || mv ? col : ft_mix(col, C_OFF, 6));   /* the pedal's colour strip */
+    ft_box(x + 6u, y + 7u, w - 22u, bp_label(b), big ? &FT_MD : &FT_SM, on || mv ? WHT : ft_mix(col, C_OFF, 11), body, 0);
+    ui_rbox(x + w - 14u, y + 10u, 8, 8, 4, on ? col : ft_mix(UI_DIM, C_OFF, 6), body);   /* the LED */
+    const uint32_t my = y + (big ? 34u : 23u);
+    ft_box(x + 6u, my, w - 10u, nm, &FT_SM, on ? UI_TXT : UI_DIM, body, 0);
+    const uint32_t bx = x + 6u, bw = w - 12u, by = tall ? my + 22u : y + h - 15u;
     const uint16_t fill = on ? col : ft_mix(col, C_OFF, 7), rest = ft_mix(C_BAR, body, 10);
     if (k >= 0) {                                      /* the main knob as a bar */
         uint32_t f = (uint32_t)q[k] * bw / 100u;
@@ -415,23 +447,21 @@ static void bp_pedal(int i, int b)
         if (f < bw) lcd_rect(bx + f, by + 3u, bw - f, 5, rest);
     } else {                                           /* the EQ: LOW, MID (its gain), HIGH around the middle line */
         static const uint8_t BAND[3] = {0, 2, 4};
+        const uint32_t cw = (bw - 8u) / 3u;
         lcd_rect(bx, by, bw, 11, body);
         for (int j = 0; j < 3; j++) {
-            const uint32_t cx = bx + (uint32_t)j * 22u, cw = 18u;
+            const uint32_t cx = bx + (uint32_t)j * (cw + 4u);
             int d = ((int)q[BAND[j]] - 50) * 5 / 50;   /* -5..+5 px */
             lcd_rect(cx, by + 5u, cw, 1, rest);
             if (d > 0) lcd_rect(cx, by + 5u - (uint32_t)d, cw, (uint32_t)d, fill);
             if (d < 0) lcd_rect(cx, by + 6u, cw, (uint32_t)-d, fill);
         }
     }
-}
-static void bp_cables(void)            /* the cables between the pedals of a row, and down from the row's end */
-{
-    for (int r = 0; r < 2; r++)
-        for (int c = 0; c < 2; c++) {
-            const uint32_t gx = BP_X0 + (uint32_t)c * BP_DX + BP_W + 2u, gy = BP_Y0 + (uint32_t)r * BP_DY + BP_H / 2u;
-            lcd_rect(gx, gy - 1u, 2, 3, C_LINE);
-        }
+    if (tall) {                                        /* the footswitch */
+        const uint32_t fx = x + w / 2u - 12u, fy = y + h - 32u;
+        ui_rbox(fx, fy, 24, 24, 6, ft_mix(WHT, body, 5), body);
+        ui_rbox(fx + 5u, fy + 5u, 14, 14, 6, ft_mix(WHT, body, 9), ft_mix(WHT, body, 5));
+    }
 }
 static void bp_play_top(int force)
 {
@@ -469,15 +499,21 @@ static void bp_pedals(int force)
 {
     uint8_t v[PX_NBLK];
     ui_order_fix();
-    const int n = ui_vis(v);
-    if (force) { for (int i = 0; i < 6; i++) bp_key[i] = 0; bp_cables(); }
-    for (int i = 0; i < 6; i++) {
-        if (i < n) bp_pedal(i, v[i]);
-        else if (bp_key[i] != 1u) {                    /* (fewer blocks: the place stays empty) */
-            const uint32_t x = BP_X0 + (uint32_t)(i % 3) * BP_DX, y = BP_Y0 + (uint32_t)(i / 3) * BP_DY;
-            lcd_rect(x - 2u, y - 2u, BP_W + 4u, BP_H + 4u, UI_BG); bp_key[i] = 1u;
+    const int n = bp_vis(v);
+    uint32_t set = (2166136261u ^ (uint32_t)n) * 16777619u;
+    for (int i = 0; i < n; i++) set = (set ^ v[i]) * 16777619u;
+    set |= 1u;
+    if (force || set != bp_set) {                      /* another set of pedals: the area drawn again */
+        lcd_rect(0, BP_TOP - 2u, 240, BP_BOT - BP_TOP + 4u, UI_BG);
+        for (int i = 0; i < 6; i++) bp_key[i] = 0;
+        bp_set = set;
+        if (n) bp_layout(n);
+        else {
+            ft_box(0, (BP_TOP + BP_BOT) / 2u - 18u, 240, "ALL PEDALS OFF", &FT_MD, UI_DIM, UI_BG, 1);
+            ft_box(0, (BP_TOP + BP_BOT) / 2u + 8u, 240, "KNOB: CHOOSE ONE", &FT_SM, UI_DIM, UI_BG, 1);
         }
     }
+    for (int i = 0; i < n; i++) bp_pedal(i, v[i]);
 }
 static void bp_input(int force)        /* the input level, -60..0 dBFS: green, amber from -12, red from -3 */
 {

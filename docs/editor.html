@@ -10,8 +10,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0d0f0e">
-<title>OpenPocket Editor</title>
-<meta name="description" content="Edit a Donner Pocket X or M-VAVE BlackBox running OpenPocket from the browser, over USB.">
+<title>BassBox Studio Editor</title>
+<meta name="description" content="Edit a Donner Pocket X or M-VAVE BlackBox running BassBox Studio from the browser, over USB.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="editor.css">
@@ -20,7 +20,7 @@
 <a class="skip" href="#main">Skip to the editor</a>
 
 <header class="bar">
-  <a class="brand" href="./" title="OpenPocket installer">OPEN<b>POCKET</b><span>Editor</span></a>
+  <a class="brand" href="./" title="BassBox Studio installer">BASSBOX<b>STUDIO</b><span>Editor</span></a>
   <nav class="tabs" id="tabs" aria-label="Sections">
     <button type="button" data-go="presets" class="narrow-only"><svg class="ic"><use href="#i-list"/></svg><span>Presets</span></button>
     <button type="button" data-go="sound"><svg class="ic"><use href="#i-sliders"/></svg><span>Sound</span></button>
@@ -86,9 +86,9 @@
       </div>
 
       <div class="chain-wrap">
-        <span class="cap-io" aria-hidden="true">IN</span>
+        <span class="jack in" aria-hidden="true"><i></i>IN</span>
         <div class="chain" id="tiles" role="group" aria-label="Signal chain, in the order the sound passes through"></div>
-        <span class="cap-io" aria-hidden="true">OUT</span>
+        <span class="jack out" aria-hidden="true"><i></i>OUT</span>
       </div>
       <p class="hint" id="hint">Drag a block to move it. Arrow keys choose a block, Space switches it, Alt + arrows move it.</p>
 

@@ -6,13 +6,13 @@
 
 const EXACT = {
   // ---- page, connection ----
-  "OpenPocket Editor": "Editor OpenPocket", "Skip to the editor": "Pular para o editor", "Editor": "Editor",
+  "OpenPocket Editor": "Editor OpenPocket", "BassBox Studio Editor": "Editor BassBox Studio", "Skip to the editor": "Pular para o editor", "Editor": "Editor",
   "Presets": "Presets", "Sound": "Som", "Models": "Modelos", "Not connected": "Desconectada", "Disconnected": "Desconectada",
   "The pedal stopped answering. Plug it back in: the editor reconnects by itself.": "A pedaleira parou de responder. Conecte de novo: o editor reconecta sozinho.",
   "Reconnect now": "Reconectar agora", "Import": "Importar", "Back up all": "Backup de todos", "All": "Todos", "Yours": "Seus",
   "Factory": "Fábrica", "Compare": "Comparar", "Revert": "Desfazer edições", "Save as…": "Salvar como…", "Save": "Salvar",
   "Drag a block to move it. Arrow keys choose a block, Space switches it, Alt + arrows move it.": "Arraste um bloco para mudá-lo de lugar. As setas escolhem o bloco, Espaço liga/desliga, Alt + setas movem.",
-  "Off": "Desligado", "On": "Ligado", "Models and cabinets": "Modelos e gabinetes", "OpenPocket installer": "Instalador OpenPocket",
+  "Off": "Desligado", "On": "Ligado", "Models and cabinets": "Modelos e gabinetes", "OpenPocket installer": "Instalador OpenPocket", "BassBox Studio installer": "Instalador BassBox Studio",
   "Sections": "Seções", "DSP load": "Carga do DSP", "DSP load details": "Detalhes da carga do DSP", "Connection": "Conexão",
   "Import presets from a file": "Importar presets de um arquivo", "Save all 52 presets in one file": "Salvar os 52 presets num arquivo",
   "Search presets, amps, effects": "Buscar presets, amps, efeitos", "Search presets": "Buscar presets", "Show": "Mostrar",

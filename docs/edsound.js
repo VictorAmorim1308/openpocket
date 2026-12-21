@@ -15,6 +15,7 @@ let pendingParam = null, sendingParam = false;
 export function sendParam(b, k, v) {
   if (!app.ed || comparing()) return;
   app.st.preset.p[b][k] = v;
+  tileFollows(b, k, v);
   pendingParam = { b, k, v };
   if (!sendingParam) flushParam();
 }
@@ -84,19 +85,53 @@ function renderHeader() {
     : "Drag a block to move it. Arrow keys choose a block, Space switches it, Alt + arrows move it.";
 }
 
-// ---- the chain ----
+// ---- the chain: a pedalboard. Each block is drawn as the gear it stands for: a stompbox (its knobs, LED and footswitch),
+// the EQ with sliders, the AMP as a head (a faceplate of knobs, a power switch), the CAB as a cabinet (its speakers) ----
+const LOOK = { GT: ["pedal", "NOISE GATE"], CMP: ["pedal", "COMPRESSOR"], PIT: ["pedal", "BASS OCTAVE"], EQ: ["eq", "EQUALIZER"], AMP: ["amp", "BASS AMP"], CAB: ["cab", "CABINET"] };
+const lookOf = (B) => LOOK[B.label] || ["pedal", B.name];
+// the name a block's first setting picks (the NAM capture, the IR), else its type's
+function modelOf(p, b) {
+  const T = typeOf(p, b), prm = T.params[0], opts = prm ? paramChoices(b, p.type[b], 0, prm) : null;
+  if (opts && opts[0] && opts[0].index !== undefined) { const o = optionOf(opts, p.p[b][0]); if (o) return o.empty ? "empty" : o.label; }
+  return T.name;
+}
+// the settings drawn on the gear (those with a range, not lists): [index, name]
+function dialsOf(p, b, n) {
+  const T = typeOf(p, b), out = [];
+  T.params.forEach((prm, k) => { if (out.length < n && !paramChoices(b, p.type[b], k, prm)) out.push([k, prm.name]); });
+  return out;
+}
+function gear(p, b, kind) {
+  const v = p.p[b];
+  // a label that fits under a knob: "LOW 100 HZ" -> LOW 100, "MID GAIN" -> GAIN (the EQ's middle band is told by its word)
+  const short = (n) => { const w = n.replace(/\s*\(.*\)$/, "").replace(/\s*K?HZ$/, "").split(/\s+/); return (w[0] === "MID" && w[1] && /^[A-Z]/.test(w[1]) ? w[1] : w.slice(0, 2).join(" ")).slice(0, 10); };
+  const dial = ([k, name]) => h("span", { class: "dial", "data-k": k, title: name, style: `--v:${v[k]}` }, h("i"), h("small", { text: short(name) }));
+  const slider = ([k, name]) => h("span", { class: "sld", "data-k": k, title: name, style: `--v:${v[k]}` }, h("i"), h("small", { text: short(name).split(" ")[0].slice(0, 4) }));
+  if (kind === "amp") return [h("span", { class: "face" }, h("span", { class: "dials" }, dialsOf(p, b, 5).map(dial)))];
+  if (kind === "cab") return [h("span", { class: "grille" }, h("i"), h("i"), h("i"), h("i"))];
+  if (kind === "eq") return [h("span", { class: "screws" }), h("span", { class: "led" }), h("span", { class: "slds" }, dialsOf(p, b, 6).map(slider))];
+  return [h("span", { class: "screws" }), h("span", { class: "led" }), h("span", { class: "dials" }, dialsOf(p, b, 3).map(dial))];
+}
+// a setting changed in the editor: the gear's dial or slider follows (a list, as the AMP's capture: the whole board)
+function tileFollows(b, k, v) {
+  const el = document.querySelector(`.tile[data-b="${b}"] [data-k="${k}"]`);
+  if (el) el.style.setProperty("--v", v);
+  else if (k === 0) renderTiles();
+}
 function renderTiles() {
   const box = $("tiles"), p = app.st.preset, had = box.contains(document.activeElement);
   box.textContent = "";
   const shown = p.order.filter((b) => blk(b).used !== false);   // OpenPocket Bass: the blocks taken out are not shown
   shown.forEach((b, i) => {
     const B = blk(b), is = !!p.on[b], sel = b === app.focus;
+    const [kind, title] = lookOf(B), model = modelOf(p, b);
     const tsel = h("button", { type: "button", class: "tsel", tabIndex: sel ? 0 : -1, "aria-pressed": sel ? "true" : "false",
-      "aria-label": `${B.name}, ${typeOf(p, b).name}, ${is ? "on" : "off"}, ${i + 1} of ${shown.length}`, "aria-keyshortcuts": "Space Alt+ArrowLeft Alt+ArrowRight" },
-      h("span", { class: "tl", text: B.label }), h("span", { class: "tt", text: typeOf(p, b).name }));
+      "aria-label": `${B.name}, ${model}, ${is ? "on" : "off"}, ${i + 1} of ${shown.length}`, "aria-keyshortcuts": "Space Alt+ArrowLeft Alt+ArrowRight" },
+      ...gear(p, b, kind), h("span", { class: "plate" }, h("span", { class: "tl", text: title }),
+        title.includes(model) || model.includes(title) ? null : h("span", { class: "tt", text: model })));
     const pw = h("button", { type: "button", class: "pw", tabIndex: -1, role: "switch", "aria-checked": is ? "true" : "false", "aria-label": `${B.name} ${is ? "on" : "off"}` },
       h("i"), h("span", { text: is ? "ON" : "OFF" }));
-    const t = h("div", { class: `tile${is ? " on" : ""}${sel ? " sel" : ""}${dragging && dragging.b === b ? " drag" : ""}`, "data-b": b, style: `--c:${B.color}` }, tsel, pw, h("i", { class: "share" }));
+    const t = h("div", { class: `tile g-${kind}${is ? " on" : ""}${sel ? " sel" : ""}${dragging && dragging.b === b ? " drag" : ""}`, "data-b": b, style: `--c:${B.color}` }, tsel, pw, h("i", { class: "share" }));
     pw.onclick = () => toggle(b);
     tsel.onpointerdown = (e) => startDrag(e, t, b);
     tsel.onkeydown = (e) => {

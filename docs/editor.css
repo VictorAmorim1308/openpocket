@@ -235,34 +235,111 @@ body[data-view="sound"] #view-sound, body[data-view="models"] #view-models, body
 .state.cmp { color: var(--bg); background: var(--ink); padding: 3px 8px; border-radius: 999px; }
 .pacts { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
 
-/* ---- the sound: chain ---- */
-.chain-wrap { container-type: inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-.cap-io { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.08em; color: var(--faint); }
-.chain { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; }
+/* ---- the sound: chain, drawn as a pedalboard (edsound.js gear()): IN and OUT jacks, cables, stompboxes, the AMP as a
+   head, the CAB as a cabinet. The board takes the whole width of the page. ---- */
+#view-sound { max-inline-size: none; }
+.chain-wrap { container-type: inline-size; display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; align-items: center;
+  padding: clamp(10px, 2.5cqi, 22px) clamp(6px, 1cqi, 10px); border-radius: var(--r-card); border: 1px solid var(--line-soft);
+  background: repeating-linear-gradient(90deg, oklch(0.19 0.006 150) 0 2px, oklch(0.175 0.006 150) 2px 5px); }
+.jack { position: relative; display: grid; justify-items: center; gap: 6px; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.1em; color: var(--dim); }
+.jack i { position: relative; z-index: 1; inline-size: 30px; block-size: 30px; border-radius: 50%;
+  background: radial-gradient(circle, #050505 0 5px, #9a9a9a 6px 8px, #d8d8d8 9px 10px, #6b6b6b 11px 13px, #2a2a2a 14px);
+  box-shadow: 0 2px 4px oklch(0 0 none / 0.6); }
+.jack::after { content: ""; position: absolute; inset-block-start: 12px; block-size: 6px; inline-size: 50%; border-radius: 3px;
+  background: linear-gradient(#3a3a3a, #0d0d0d); box-shadow: 0 1px 2px oklch(0 0 none / 0.7); }
+.jack.in::after { inset-inline-start: 50%; }
+.jack.out::after { inset-inline-end: 50%; }
+.chain { display: flex; align-items: stretch; gap: 22px; }
 .chain[inert], .block[inert] { opacity: 0.55; }
-.tile { position: relative; display: grid; grid-template-rows: 44px 26px; border-radius: 8px; background: var(--raised); border: 1px solid var(--line-soft); overflow: clip; touch-action: pan-y; }
-.tile .tsel { display: grid; align-content: center; justify-items: center; gap: 1px; padding: 0 2px; border: 0; background: transparent; color: var(--dim); cursor: grab; }
-.tile .tl { font-weight: 800; font-size: 0.9375rem; letter-spacing: 0.02em; line-height: 1.1; }
-.tile .tt { max-inline-size: 100%; font-size: 0.625rem; font-weight: 600; letter-spacing: 0.02em; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
-.tile .pw { display: flex; align-items: center; justify-content: center; gap: 5px; border: 0; border-block-start: 1px solid var(--line-soft); background: var(--bg); color: var(--faint); font-size: 0.625rem; font-weight: 800; letter-spacing: 0.08em; }
-.tile .pw i { inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--line); }
-.tile.on .tsel { background: var(--c); color: oklch(0.16 0.02 150); }
-.tile.on .pw { color: var(--ink); }
-.tile.on .pw i { background: var(--c); }
-.tile.sel { outline: 2px solid var(--ink); outline-offset: 1px; }
-.tile .tsel:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.tile { --body: color-mix(in oklch, var(--c) 78%, black); position: relative; flex: 1 1 0; min-inline-size: 0; display: grid;
+  grid-template-rows: minmax(0, 1fr) auto; min-block-size: 230px; border-radius: 14px; touch-action: pan-y; }
+.tile:not(.on) { --body: color-mix(in oklch, var(--c) 22%, oklch(0.24 0.005 150)); }
+.tile + .tile::before { content: ""; position: absolute; inset-inline-end: 100%; inset-block-start: calc(50% - 3px); inline-size: 22px; block-size: 6px;
+  border-radius: 3px; background: linear-gradient(#3a3a3a, #0d0d0d); box-shadow: 0 1px 2px oklch(0 0 none / 0.7); }
+.tile .tsel { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 14px 10px 10px; border: 0;
+  border-radius: 14px 14px 0 0; background: linear-gradient(170deg, color-mix(in oklch, var(--body) 88%, white), var(--body) 45%, color-mix(in oklch, var(--body) 80%, black));
+  color: oklch(0.97 0 0); cursor: grab; box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.25), inset 0 -1px 0 oklch(0 0 0 / 0.3); }
+.tile .pw { display: grid; justify-items: center; align-content: center; gap: 6px; padding: 10px 6px 12px; border: 0; border-radius: 0 0 14px 14px;
+  background: linear-gradient(color-mix(in oklch, var(--body) 80%, black), color-mix(in oklch, var(--body) 60%, black)); color: oklch(0.85 0 0);
+  font-size: 0.625rem; font-weight: 800; letter-spacing: 0.1em; cursor: pointer; }
+.tile .pw i { inline-size: 40px; block-size: 40px; border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #f4f4f4, #a8a8a8 45%, #5d5d5d 70%, #2b2b2b 72%, #8a8a8a 80%, #3a3a3a);
+  box-shadow: 0 3px 6px oklch(0 0 none / 0.6); }
+.tile .pw:active i { scale: 0.94; }
+.tile .screws::before, .tile .screws::after { content: ""; position: absolute; inset-block-start: 8px; inline-size: 7px; block-size: 7px; border-radius: 50%;
+  background: radial-gradient(circle, #555 0 1px, #c9c9c9 2px 3px, #777 4px); }
+.tile .screws::before { inset-inline-start: 8px; }
+.tile .screws::after { inset-inline-end: 8px; }
+.tile .led { inline-size: 10px; block-size: 10px; border-radius: 50%; background: #3a0b0b; box-shadow: inset 0 1px 2px #000; flex: none; }
+.tile.on .led { background: radial-gradient(circle at 40% 35%, #ffd6d6, #ff2b2b 60%); box-shadow: 0 0 10px 2px #ff3030aa; }
+.tile .dials { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 12px; }
+.tile .dial { display: grid; justify-items: center; gap: 3px; }
+.tile .dial i { position: relative; inline-size: 30px; block-size: 30px; border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #4a4a4a, #111 70%); box-shadow: 0 2px 4px oklch(0 0 none / 0.6), inset 0 0 0 2px #2a2a2a;
+  rotate: calc(-135deg + var(--v) * 2.7deg); transition: rotate 120ms; }
+.tile .dial i::after { content: ""; position: absolute; inset-inline-start: calc(50% - 1px); inset-block-start: 3px; inline-size: 2px; block-size: 10px; border-radius: 1px; background: #f2f2f2; }
+.tile small { font-size: 0.5625rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.85; }
+.tile .plate { margin-block-start: auto; display: grid; justify-items: center; gap: 2px; inline-size: 100%; padding: 6px 6px; border-radius: 6px;
+  background: oklch(0.12 0 0 / 0.55); box-shadow: inset 0 1px 2px oklch(0 0 0 / 0.6); }
+.tile .tl { font-weight: 900; font-size: 0.875rem; letter-spacing: 0.06em; line-height: 1.1; text-align: center; }
+.tile .tt { max-inline-size: 100%; font-size: 0.6875rem; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
+/* the EQ: a graphic EQ's sliders */
+.tile .slds { display: flex; gap: 2px; block-size: 96px; }
+.tile .sld { display: grid; grid-template-rows: 1fr auto; justify-items: center; gap: 4px; inline-size: 22px; }
+.tile .sld small { font-size: 0.5rem; letter-spacing: 0; }
+.tile .sld i { position: relative; inline-size: 4px; border-radius: 2px; background: #0b0b0b; box-shadow: 0 0 0 1px oklch(1 0 0 / 0.15); }
+.tile .sld i::after { content: ""; position: absolute; inset-inline-start: -7px; inset-block-end: calc(var(--v) * 1% - 5px); inline-size: 18px; block-size: 10px; border-radius: 2px;
+  background: linear-gradient(#f2f2f2, #9c9c9c); box-shadow: 0 1px 3px #000; transition: inset-block-end 120ms; }
+/* the AMP: a head. Tolex, a brushed faceplate of knobs, a power switch and its jewel */
+.tile.g-amp { flex-grow: 1.9; align-self: center; min-block-size: 0; }
+.tile.g-amp .dials { flex-wrap: nowrap; }
+.tile.g-amp .tsel { padding: 12px; border-radius: 10px 10px 0 0; justify-content: flex-start;
+  background: repeating-linear-gradient(45deg, #1c1c1c 0 2px, #151515 2px 4px); box-shadow: inset 0 0 0 3px #2c2c2c; }
+.tile.g-amp .face { inline-size: 100%; padding: 12px 8px 8px; border-radius: 6px; color: #1a1408;
+  background: linear-gradient(180deg, #e6d6a8, #b99f5f 55%, #8d7741); box-shadow: inset 0 1px 0 #fff6, 0 2px 4px #000a; }
+.tile.g-amp:not(.on) .face { filter: saturate(0.25) brightness(0.6); }
+.tile.g-amp .dial i { background: radial-gradient(circle at 40% 35%, #3a3a3a, #050505 70%); }
+.tile.g-amp .plate { order: -1; margin: 0; padding: 0; background: transparent; box-shadow: none; }
+.tile.g-amp .tl { font-family: Georgia, "Times New Roman", serif; font-style: italic; font-size: 1.25rem; letter-spacing: 0.02em; color: color-mix(in oklch, var(--c) 70%, white); }
+.tile.g-amp .pw { grid-auto-flow: column; gap: 10px; border-radius: 0 0 10px 10px; background: #111; box-shadow: inset 0 3px 0 #2c2c2c; }
+.tile.g-amp .pw i { inline-size: 16px; block-size: 16px; background: radial-gradient(circle at 40% 35%, #ff9d9d, #7a0a0a 60%); box-shadow: inset 0 0 0 2px #444; }
+.tile.g-amp.on .pw i { background: radial-gradient(circle at 40% 35%, #fff0f0, #ff2020 60%); box-shadow: 0 0 12px 3px #ff2a2a99, inset 0 0 0 2px #666; }
+/* the CAB: a cabinet. Its grille, four speakers behind it, the badge */
+.tile.g-cab { flex-grow: 1.5; }
+.tile.g-cab .tsel { padding: 10px; border-radius: 8px 8px 0 0; background: #141414; box-shadow: inset 0 0 0 4px #262626; }
+.tile.g-cab .grille { flex: 1; inline-size: 100%; display: grid; grid-template-columns: 1fr 1fr; place-items: center; gap: 6px; padding: 8px; border-radius: 4px;
+  background: repeating-linear-gradient(45deg, #2b2b2b 0 1px, #1a1a1a 1px 3px), repeating-linear-gradient(-45deg, #2b2b2b 0 1px, transparent 1px 3px); }
+.tile.g-cab .grille i { inline-size: min(54px, 80%); aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle, #3a3a3a 0 14%, #0c0c0c 16% 55%, #262626 58% 66%, #0a0a0a 70%); opacity: 0.9; }
+.tile.g-cab.on .grille i { background: radial-gradient(circle, color-mix(in oklch, var(--c) 60%, #333) 0 14%, #0c0c0c 16% 55%, #2c2c2c 58% 66%, #0a0a0a 70%); }
+.tile.g-cab .plate { position: absolute; inset-block-end: 16px; inline-size: auto; max-inline-size: calc(100% - 32px); padding: 4px 10px;
+  background: linear-gradient(#d9d9d9, #8f8f8f); color: #111; box-shadow: 0 1px 3px #000; }
+.tile.g-cab .pw { grid-auto-flow: column; gap: 8px; border-radius: 0 0 8px 8px; background: #0e0e0e; }
+.tile.g-cab .pw i { inline-size: 10px; block-size: 10px; background: #2a0808; box-shadow: none; }
+.tile.g-cab.on .pw i { background: #ff3030; box-shadow: 0 0 8px 2px #ff303088; }
+.tile.sel { outline: 3px solid var(--ink); outline-offset: 4px; }
+.tile .tsel:focus-visible { outline: 3px solid var(--acc); outline-offset: 2px; }
 .tile.drag { opacity: 0.3; }
-.tile.ghost { position: fixed; z-index: 30; pointer-events: none; translate: -50% -50%; scale: 1.06; box-shadow: 0 12px 32px oklch(0 0 none / 0.6); }
-.tile .share { position: absolute; inset-block-end: 0; inset-inline-start: 0; block-size: 2px; inline-size: 0; background: var(--ink); opacity: 0.8; pointer-events: none; }
-@media (hover: hover) and (pointer: fine) { .tile:not(.on) .tsel:hover { color: var(--ink); background: var(--hover); } .tile .pw:hover { background: var(--hover); color: var(--ink); } }
-.tile .pw:active { background: var(--hover); }
-@container (max-width: 760px) {
-  .chain { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .cap-io { display: none; }
-  .chain-wrap { grid-template-columns: minmax(0, 1fr); }
+.tile.ghost { position: fixed; z-index: 30; pointer-events: none; translate: -50% -50%; scale: 1.04; box-shadow: 0 12px 32px oklch(0 0 none / 0.6); inline-size: 150px; }
+.tile.ghost::before { display: none; }
+.tile .share { position: absolute; inset-block-end: 0; inset-inline-start: 8px; block-size: 3px; inline-size: 0; max-inline-size: calc(100% - 16px); background: var(--acc); opacity: 0.9; pointer-events: none; border-radius: 2px; }
+@media (hover: hover) and (pointer: fine) { .tile .tsel:hover { filter: brightness(1.12); } .tile .pw:hover i { filter: brightness(1.15); } }
+@container (max-width: 980px) {
+  .tile .dial i { inline-size: 24px; block-size: 24px; }
+  .tile .dial small, .tile .sld small { display: none; }
+  .tile.g-amp .dial small { display: block; }
+  .tile.g-amp { flex-grow: 1.4; }
 }
-@container (max-width: 420px) { .tile .tt { display: none; } .tile .tl { font-size: 0.8125rem; } .tile { grid-template-rows: 40px 30px; } }
-@media (pointer: coarse) { .tile { grid-template-rows: 44px 36px; } }
+@container (max-width: 760px) {
+  .jack { display: none; }
+  .chain { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 10px; }
+  .tile + .tile::before { display: none; }
+  .tile { min-block-size: 170px; }
+  .tile .tl { font-size: 0.75rem; }
+  .tile.g-amp .tl { font-size: 1rem; }
+  .tile .pw i { inline-size: 30px; block-size: 30px; }
+}
+@container (max-width: 420px) { .tile .dials, .tile .slds { display: none; } .tile { min-block-size: 130px; } }
 .hint { margin-block: 8px 16px; font-size: 0.8125rem; color: var(--faint); }
 .comparing .hint { color: var(--ink); font-weight: 600; }
 

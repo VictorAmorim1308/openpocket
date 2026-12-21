@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>OpenPocket Installer</title>
-<meta name="description" content="Install OpenPocket on a Donner Pocket X or M-VAVE BlackBox from the browser, over USB.">
+<title>BassBox Studio Installer</title>
+<meta name="description" content="Install BassBox Studio (OpenPocket for bass) on a Donner Pocket X or M-VAVE BlackBox from the browser, over USB.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
@@ -56,13 +56,13 @@ footer a,.note a{color:inherit}
 <div class="wrap">
   <header>
     <div>
-      <h1>Open<span>Pocket</span></h1>
+      <h1>BassBox<span>Studio</span></h1>
       <p class="tag" data-t="tag"></p>
     </div>
     <a class="alt" id="toeditor" href="editor.html" data-t="toeditor" style="text-decoration:none;align-self:center;font:600 14px/1 Inter,sans-serif;padding:11px 16px;border-radius:10px;border:1px solid var(--line);color:var(--ink)"></a>
   </header>
   <p class="note warnbox"><strong>Testar sem a pedaleira:</strong> <a href="sim/index.html">abra o simulador</a>. É o código do
-    OpenPocket Bass rodando no navegador, com a tela, os botões e o som (escolha "Device" pra tocar com sua interface de áudio).
+    BassBox Studio rodando no navegador, com a tela, os botões e o som (escolha "Device" pra tocar com sua interface de áudio).
     Nada é instalado e nada vai pra BlackBox.</p>
 
   <section class="card" id="phone" hidden>
@@ -94,10 +94,10 @@ footer a,.note a{color:inherit}
     <p class="note"><span data-t="s2note"></span> <strong id="pkgver">…</strong></p>
     <p class="note warnbox" data-t="s2warn"></p>
     <p class="note warnbox" id="bbwarn" hidden data-t="bbwarn"></p>
-    <p class="note warnbox"><strong>BlackBox: seus sons ficam guardados.</strong> Instalar o OpenPocket ocupa a memória onde
+    <p class="note warnbox"><strong>BlackBox: seus sons ficam guardados.</strong> Instalar o BassBox Studio ocupa a memória onde
       a M-Vave guarda os amps, IRs e presets. Por isso, antes de instalar por cima do firmware oficial, esta página lê tudo
       (duas vezes, conferindo), baixa o backup (.zip) pro seu computador e guarda uma cópia neste navegador. Se o backup
-      falhar, nada é instalado. Na volta pro firmware oficial V20 (passo 3), seus sons são regravados sozinhos. (OpenPocket Bass)</p>
+      falhar, nada é instalado. Na volta pro firmware oficial V20 (passo 3), seus sons são regravados sozinhos. (BassBox Studio)</p>
     <p class="note warnbox" id="testchan" hidden data-t="testchan"></p>
     <div class="row">
       <button class="go" id="install" disabled data-t="install"></button>
@@ -172,7 +172,7 @@ const T = {
     connect: "Connect", idle: "waiting", searching: "searching…", found: "pedal found", none: "no pedal", busy: "working…",
     pedal: "Pedal", firmware: "Firmware", port: "MIDI port",
     official: "official", opfw: "OpenPocket", loader: "update mode (loader)",
-    s2: "Install OpenPocket", s2note: "Available version:",
+    s2: "Install BassBox Studio", s2note: "Available version:",
     s2warn: "During the install (about 1 to 2 minutes): do not unplug or switch the pedal off, keep this tab open. Nothing is written before the pedal has checked the package. First install over the official firmware: keep your backup (SD card / fm1buddy) at hand.",
     install: "Install", resume: "Resume the update",
     st_start: "start", st_verify: "check", st_loader: "loader", st_write: "write", st_reboot: "restart", st_done: "done",
@@ -184,7 +184,7 @@ const T = {
     rescuenote: "If the pedal stays in update mode, reconnect it: the Resume button appears. The button below puts a pedal running OpenPocket into the chip's UBOOT mode, for a recovery from the SD card (fm1buddy).",
     rescuemac: "A pedal that restarts in a loop and cannot be reached by this page can be restored from a Mac, with no extra hardware: download the official BlackBox file (M-VAVE), then run `make rescue` in the OpenPocket folder (read-only check), and `make rescue-write` to restore it. The steps are in docs/RESCUE.md; the SD-card route (fm1buddy, flash/) is the second choice.",
     uboot: "Enter UBOOT mode", logt: "Log",
-    foot1: "OpenPocket is an independent project, not affiliated with Donner or M-VAVE. Install at your own risk. Source code: GPL-3.0.",
+    foot1: "BassBox Studio (built on OpenPocket) is an independent project, not affiliated with Donner or M-VAVE. Install at your own risk. Source code: GPL-3.0.",
     foot2: "Update protocol and loader from Felucca and felucca-bsp (Hügelton Instruments, GPL-3.0 / MPL-2.0). JieLi AC79 SDK files: Apache-2.0. Inter typeface: SIL OFL 1.1.",
     e_notfound: "Pedal not found. Check the cable (data), close other MIDI apps, then try again.",
     testchan: "TEST CHANNEL: this installs a test build, not the release. It is for people who agreed to try it, and it is not the version the normal installer page offers. To go back, open this page without ?channel=… and press Install.",
