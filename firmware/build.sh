@@ -54,13 +54,17 @@ if [ -n "$CHAN" ]; then
 fi
 # AC791N hardware FPU (same options as the JieLi SDK for the WL82) + DSP engine at 44.1 kHz
 FP="-mcpu=r3 -mfprev1"
-DSPDEF="-DPX_SR=44100.0f -DPX_OVERSAMPLE=4"
+DSPDEF="-DPX_SR=44100.0f -DPX_OVERSAMPLE=4 -DPX_USER_EXTERN=1"   # (the user slots' readers are the firmware's: engine/px_dsp.c)
 DSPDEF="$DSPDEF -DPX_BASS=${OP_BASS:-1}"   # OpenPocket Bass: the bass factory presets and EQ -> AMP order (OP_BASS=0: the guitar ones)
 [ -n "$OP_BLE" ] && DSPDEF="$DSPDEF -DPXN_LEAN=1 -DPXN_HOT_RAM=1 -DPX_RUNS=0"   # v40.2: the test image's flash is full (engine/px_nam.c; v40.4: px_dsp.c PX_RUNS)
 INC="-I$HERE/inc -I$HERE/../engine"
 $CC $FP -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function $DSPDEF $BLEDEF -DOP_GUARD_STACK=$GUARD_STACK $INC \
     -I"$BSP/chip" -I"$BSP/boards/fm1" -include "$O/channel.h" -c "$HERE/openpocket.c" -o "$O/openpocket.o"
 $CC $FP -O2 -ffunction-sections -fno-builtin $DSPDEF $INC -c "$HERE/../engine/px_dsp.c" -o "$O/px_dsp.o"
+# a stand-in of a function the firmware provides must not be in this object: the compiler would assume its registers
+if "$TC/common/bin/objdump" -t "$O/px_dsp.o" | grep -E " (px_nam_user|px_ir_user)$" | grep -v "UND"; then
+  echo "px_dsp.o defines px_nam_user / px_ir_user: build it with PX_USER_EXTERN=1"; exit 1
+fi
 $CC $FP -O2 -fno-builtin -c "$HERE/px_math.c" -o "$O/px_math.o"
 BLEOBJ=""; MAPOPT=""
 if [ -n "$OP_BLE" ]; then

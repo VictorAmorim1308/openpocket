@@ -1273,12 +1273,17 @@ static int px_may_load = 1;                            /* v38: 0 in px_engine_kn
 #define PX_NAM_R0 ((PXN_RING_BYTES + 7u) / 8u * 2u)
 static pxn_model px_nam_m;
 static int32_t px_nam_r0[PX_NAM_R0] PX_NAM_POOL __attribute__((aligned(8)));
-/* no user slots unless the firmware (firmware/px_models.h) or a simulator provides them */
+/* no user slots unless the firmware (firmware/px_models.h) or a simulator provides them.
+ * PX_USER_EXTERN (the pedal's build): no stand-in here at all. The pedal's compiler looked into this empty one, saw that
+ * it leaves r3 alone and kept the weights' address there across the call; the firmware's real px_nam_user, the one linked,
+ * uses r3, and pxn_load then read a wild address: every capture crashed the BlackBox (21 Dec 2026). */
+#if !PX_USER_EXTERN
 __attribute__((weak)) int px_nam_user(int slot, char *name12, float *level_db, float *w)
 {
     (void)slot; (void)name12; (void)level_db; (void)w;
     return 0;
 }
+#endif
 int px_nam_model(int v)
 {
     if (v < 0) v = 0;
@@ -1777,7 +1782,9 @@ PX_HOT __attribute__((noinline)) static void ir_run(float *xb)
 }
 /* the slots: the firmware's (firmware/px_irs.h), or none */
 #ifndef PX_IR_USER_GIVEN                               /* (a test that includes this file gives its own) */
+#if !PX_USER_EXTERN                                     /* (as px_nam_user: never a stand-in on the pedal) */
 __attribute__((weak)) int px_ir_user(int slot, char *name12, float *h) { (void)slot; (void)name12; (void)h; return 0; }
+#endif
 #endif
 int px_ir_slot(int v) { if (v < 0) v = 0; if (v > 100) v = 100; return v * PX_IR_N / 101; }
 int px_ir_knob(int s)
