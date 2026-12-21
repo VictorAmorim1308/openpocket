@@ -362,8 +362,8 @@ static int bass_play(const char *d)
             ui_turn(1, 0); ui_render();
             CHECK(bp_set == b0 && !memcmp(at, bp_at, sizeof at), "bass PLAY: the knob moved the pedals");
             CHECK(ui_pvol || PRESET.on[ui_blk], "bass PLAY: the knob stopped on a pedal that is off");
-            for (int y = 0; y < 240; y++) for (int x = 0; x < 240; x++)      /* outside the volume, the board, the panel, the footer */
-                if (fb[y * 240 + x] != was[y * 240 + x] && !(y >= 50 && y < 72 && x >= 160) && !(y >= 78 && y < 205) && y < 222) { printf("bass PLAY: the knob changed %d,%d\n", x, y); return 1; }
+            for (int y = 0; y < 240; y++) for (int x = 0; x < 240; x++)      /* outside the volume, the board, its line, the footer */
+                if (fb[y * 240 + x] != was[y * 240 + x] && !(y >= 26 && y < 90 && x >= 168) && !(y >= 129 && y < 210) && y < 222) { printf("bass PLAY: the knob changed %d,%d\n", x, y); return 1; }
         }
         CHECK(ui_pvol == 1, "bass PLAY: the knob comes round to the VOL");
         CHECK(!memcmp(&before, &PRESET, sizeof before), "bass PLAY: browsing changes the sound");
@@ -392,6 +392,8 @@ static int bass_play(const char *d)
     ui_blk = PX_B_PITCH; ui_move_start(); ui_turn(1, 0); ui_render(); shot(d, "bass_move"); ui_move_drop();
     while (ui_pvol != 1) ui_turn(-1, 0);
     ui_render(); shot(d, "bass_vol"); tap(UB_PUSH); ui_turn(1, 1); ui_render(); shot(d, "bass_vol_edit"); tap(UB_PUSH);
+    static const uint8_t LV[4] = {0, 67, 68, 100};
+    for (int i = 0; i < 4; i++) { PRESET.p[PX_B_GATE][PX_PATCH_LEVEL] = LV[i]; ui_render(); shot(d, "bass_vol_at"); }
     ui_enter_block(PX_B_AMP); full(); shot(d, "bass_amp_page");
     printf("bass PLAY: ok\n");
     return 0;

@@ -191,11 +191,17 @@ static void draw_status(int force)
         return;
     }
     if (force || uc.vol != master_vol) {
+#if PX_BASS
+        char b[12] = "MASTER "; num3(b + 7, master_vol);  /* (the panel's name for that knob: VOL is the preset's) */
+        ft_box(0, 3, 84, b, &FT_SM, UI_DIM, UI_PANEL, 1);     /* (v36: 66 px; v35's 48 px cut "VOL 100" to "VOL 10") */
+#else
         char b[10] = "VOL "; num3(b + 4, master_vol);
         ft_box(0, 3, 66, b, &FT_SM, UI_DIM, UI_PANEL, 1);     /* (v36: 66 px; v35's 48 px cut "VOL 100" to "VOL 10") */
+#endif
         uc.vol = master_vol;
     }
-    lcd_rect(66, 0, 18, S_H, UI_PANEL); lcd_rect(158, 0, ST_X - 158u, S_H, UI_PANEL);
+    if (!PX_BASS) lcd_rect(66, 0, 18, S_H, UI_PANEL);
+    lcd_rect(158, 0, ST_X - 158u, S_H, UI_PANEL);
     draw_battery(force);
 }
 /* the DSP load, from the main loop: "DSP 42%", "DSP 88%!" (a block ran late), "SAFE 42%", "PEAK 150%" (bypassed). v42: which
@@ -346,36 +352,34 @@ static void draw_info(int force)       /* the selected block: label, model (v42:
 #if PX_BASS
 /* ---- OpenPocket Bass PLAY: a pedalboard. The preset at the top; the board: the pedals in use, in the preset's order on
  * one cable, each drawn as its gear (stompbox, EQ, amp head, cabinet) at a size that never changes, then a + while there
- * is a pedal left to add; under it a panel hanging from the pedal the knob is on: its name, its model, its settings.
- * Turning the knob moves the ring and changes the panel, nothing else: the board keeps still. A pedal switched off here
- * stays on the board, dark, until another preset loads (bp_keep). Each part is redrawn only when what it shows changed.
+ * is a pedal left to add; under it one line: the name of what the knob is on, its model. The settings are on the pedal's
+ * own page (PUSH). Turning the knob moves the ring and changes that line, nothing else: the board keeps still. A pedal
+ * switched off stays on the board, dark, until another preset loads (bp_keep). The preset's volume is a dial, 0..100 as
+ * on the stock firmware (50: 0 dB). Each part is redrawn only when what it shows changed.
  *  +------------------------------+
- *  | VOL 80      [=] 72%   DSP 42%|
- *  | 07  SVT CLASSIC              |
- *  |     EDITED         [VOL +0.0]|
+ *  | MASTER 80   [=] 72%   DSP 42%|
+ *  | 07  EDITED             ( 50 )|
+ *  | SVT CLASSIC              VOL |
+ *  |                              |
  *  |--[o]--[C]--[ooooo]--[OO]--(+)|
- *  |          ^                   |
- *  | COMP                 BASS CMP|
- *  | SUST   ATTACK  LEVEL         |
- *  | 45     50      60            |
+ *  | COMP                   STUDIO|
  *  | IN ==========-------------   |
  *  +------------------------------+ */
-#define BP_SY   80u                    /* the board: the pedals' top, their height (their rings 2 px outside) */
+#define BP_SY   131u                   /* the board: the pedals' top, their height (their rings 2 px outside) */
 #define BP_SH   50u
 #define BP_GAP  4u
-#define BP_CY   135u                   /* the pointer from the pedal to the panel */
-#define BP_PY   139u                   /* the panel */
-#define BP_PH   66u
-#define BP_MY   212u                   /* the input meter */
+#define BP_LY   186u                   /* the line under it */
+#define BP_KX   168u                   /* the volume's dial: 64 x 64 */
+#define BP_KY   26u
+#define BP_MY   213u                   /* the input meter */
 #define BP_MX   30u
 #define BP_MW   204u
 #define BP_PLUS 0xFFu
 typedef struct { uint8_t x, y, w, h; } bp_rect;
 static bp_rect bp_at[7];               /* where each shown pedal, and the +, stands */
 static uint32_t bp_key[7];             /* what each shows (0: not drawn) */
-static uint32_t bp_pkey;               /* what the panel shows (0: not drawn) */
+static uint32_t bp_pkey;               /* what the line shows (0: not drawn) */
 static uint32_t bp_keep, bp_was, bp_slot = ~0u;   /* bits: off but on the board; on at the last look; the preset they are of */
-static int bp_form;                    /* the panel's texts: where they stand */
 static uint8_t bp_add;                 /* M_ADD: the pedal offered */
 static uint32_t bp_set;                /* which pedals are shown (0: none drawn yet) */
 static int bp_meter = -1;
@@ -491,116 +495,82 @@ static void bp_pedal(int i, uint32_t b)
     ui_rbox(x + w / 2u - 6u, y + 34u, 12, 12, 5, on ? ft_mix(WHT, body, 11) : C_BAR, body);   /* the footswitch, the LED beside it */
     lcd_rect(x + 4u, y + 38u, 3, 3, on ? RED : dark);
 }
-static void bp_value(int b, int k, char *o)              /* a setting's value as on the block's page */
-{
-    const int t = PRESET.type[b], v = PRESET.p[b][k];
-    if (!px_param_text(b, t, k, v, o)) { num3(o, (uint32_t)v); return; }
-    if ((b == PX_B_CAB && t == PX_CAB_IR && (k == 1 || k == 2)) || (b == PX_B_EQ && t == PX_EQ_BASS && k == 1) || (b == PX_B_PITCH && t == PX_PIT_BASSOCT && k >= 3))
-        ui_hz_text(o, b == PX_B_CAB && k == 2 && v == 0);
-}
-static void bp_panel(int force)                          /* what the knob is on: its name, its model, its settings */
+static void bp_line(int force)                           /* what the knob is on: its name, its model */
 {
     const int add = ui_mode == M_ADD, plus = !add && ui_pvol == 2, vol = !add && (ui_pvol == 1 || ui_mode == M_PVOL);
     const int b = add ? bp_add : (int)ui_blk, on = PRESET.on[b] != 0;
     char nm[12];
-    uint32_t key = 2166136261u, px = 120u;
+    uint32_t key = 2166136261u;
     bp_model(b, nm);
-    key = (key ^ (uint32_t)(b | on << 5 | add << 6 | plus << 7 | vol << 8 | (ui_mode == M_PVOL) << 9 | (ui_mode == M_MOVE) << 10)) * 16777619u;
-    if (vol) key = (key ^ PRESET.p[PX_B_GATE][PX_PATCH_LEVEL]) * 16777619u;
-    else if (!plus && !add) {
-        key = (key ^ PRESET.type[b]) * 16777619u;
-        for (int j = 0; j < PX_NPAR; j++) key = (key ^ PRESET.p[b][j]) * 16777619u;
+    key = (key ^ (uint32_t)(add << 6 | plus << 7 | vol << 8)) * 16777619u;
+    if (!vol && !plus) {
+        key = (key ^ (uint32_t)(b | on << 5)) * 16777619u;
         for (int j = 0; nm[j]; j++) key = (key ^ (uint8_t)nm[j]) * 16777619u;
     }
-    for (int i = 0; i < 7; i++) if (bp_key[i] && (bp_key[i] >> 10 & 1u)) px = bp_at[i].x + bp_at[i].w / 2u;
-    key = (key ^ px) * 16777619u; key |= 1u;
+    key |= 1u;
     if (!force && key == bp_pkey) return;
     bp_pkey = key;
-    const uint16_t col = vol || plus || add ? UI_ACC : on ? BLK_COL[b] : UI_DIM;
-    lcd_rect(0, BP_CY, 240, 4, UI_BG);
-    if (!vol) { lcd_rect(px - 1u, BP_CY, 2, 2, col); lcd_rect(px - 3u, BP_CY + 2u, 6, 2, col); }
-    lcd_rect(0, BP_PY, 240, 2, col);
-    int ks[4], n = 0;
-    if (!vol && !plus && !add) {
-        if (b == PX_B_EQ && PRESET.type[b] == PX_EQ_BASS) { ks[0] = 0; ks[1] = 1; ks[2] = 2; ks[3] = 4; n = 4; }
-        else for (int k = 0; k < px_nparams(b, PRESET.type[b]) && n < 4; k++)
-            if (!ui_list_n(b, PRESET.type[b], k) && !(b == PX_B_GATE && k == PX_PATCH_LEVEL)) ks[n++] = k;   /* (the preset's VOL is at the top) */
+    ft_box(8, BP_LY, 30, add ? "<" : "", &FT_MD, UI_ACC, UI_BG, 0);
+    ft_box(202, BP_LY, 30, add ? ">" : "", &FT_MD, UI_ACC, UI_BG, 2);
+    if (add || plus || vol) { ft_box(38, BP_LY, 164, add ? bp_label(b) : plus ? "ADD A PEDAL" : "PRESET VOL", &FT_MD, add ? BLK_COL[b] : WHT, UI_BG, 1); return; }
+    ft_box(8, BP_LY, 104, bp_label(b), &FT_MD, on ? WHT : UI_DIM, UI_BG, 0);
+    lcd_rect(112, BP_LY, 120, 5, UI_BG);
+    ft_box(112, BP_LY + 5u, 120, on ? nm : "OFF", &FT_SM, on ? BLK_COL[b] : UI_DIM, UI_BG, 2);
+    lcd_rect(112, BP_LY + 20u, 120, 3, UI_BG);
+}
+/* the preset's volume as a dial: an arc open at the bottom that fills clockwise, a pointer, the figure, VOL. One stream of
+ * 64 x 64 pixels, smoothed at the edges: no flicker. (An angle is told by the side of a line it is on: no arctangent.) */
+static void bp_volume(int v, int sel, int ed)
+{
+    const float a = (225.0f - 2.7f * (float)v) * 0.0174532925f, ux = cosf(a), uy = -sinf(a);   /* the pointer (screen: y down) */
+    const uint16_t fill = ed || sel ? UI_ACC : ft_mix(UI_ACC, UI_BG, 10), body = ed ? ui_dark(UI_ACC) : C_CARD;
+    const int half = v > 67;                              /* more than half a turn is filled */
+    lcd_win(BP_KX, BP_KY, 64, 64);
+    for (int j = 0; j < 64; j++) for (int i = 0; i < 64; i++) {
+        const float x = (float)i - 31.5f, y = (float)j - 31.5f, r = sqrtf(x * x + y * y);
+        uint16_t c = UI_BG;
+        const float in = r - 21.0f, d = r - 27.5f, ad = d < 0.0f ? -d : d;
+        if (in < 0.5f) {                                  /* the knob, its pointer */
+            c = in < -0.5f ? body : ft_mix(body, UI_BG, (uint32_t)((0.5f - in) * 16.0f));
+            const float al = x * ux + y * uy; float ac = x * uy - y * ux;
+            if (ac < 0.0f) ac = -ac;
+            if (al > 14.0f && al < 20.5f && ac < 2.0f) c = ac < 1.0f ? WHT : ft_mix(WHT, c, (uint32_t)((2.0f - ac) * 16.0f));
+        } else if (ad < 3.0f && !(y > 0.0f && y > (x < 0.0f ? -x : x))) {   /* the arc: not in the quarter at the bottom */
+            const int past0 = y * 0.70711f + x * 0.70711f < 0.0f ? 1 : 0;   /* less than half a turn after the start (bottom left) */
+            const int before = x * uy - y * ux > 0.0f;      /* on the side before the pointer */
+            const int on = v > 0 && (half ? past0 || before : past0 && before);
+            const uint16_t arc = on ? fill : C_BAR;
+            c = ad < 2.0f ? arc : ft_mix(arc, UI_BG, (uint32_t)((3.0f - ad) * 16.0f));
+        }
+        if (sel && !ed && r > 30.5f && r < 32.0f) c = WHT;  /* the ring: the knob is on it */
+        lcd_px(c);
     }
-    const int form = vol ? 10 : plus ? 11 : add ? 12 : n;   /* the texts' places: the same ones are written over, without a flicker */
-    if (force || form != bp_form) lcd_rect(0, BP_PY + 2u, 240, BP_PH - 2u, UI_PANEL);
-    bp_form = form;
-    if (vol) {
-        char t[12]; const int lv = PRESET.p[PX_B_GATE][PX_PATCH_LEVEL], d = (lv - 50) * 3, m = d < 0 ? -d : d;
-        t[0] = 0; b_str(t, d < 0 ? "-" : d > 0 ? "+" : ""); b_num(t, (uint32_t)m / 10u); b_str(t, "."); b_num(t, (uint32_t)m % 10u); b_str(t, " DB");
-        ft_box(8, BP_PY + 6u, 130, "PRESET VOL", &FT_MD, WHT, UI_PANEL, 0);
-        ft_box(140, BP_PY + 6u, 92, t, &FT_MD, ui_mode == M_PVOL ? UI_ACC : UI_TXT, UI_PANEL, 2);
-        lcd_rect(8, BP_PY + 38u, 224, 14, UI_PANEL);
-        lcd_rect(8, BP_PY + 42u, 224, 6, C_BAR);
-        if (lv >= 50) lcd_rect(120, BP_PY + 42u, (uint32_t)(lv - 50) * 112u / 50u, 6, UI_ACC);
-        else lcd_rect(120u - (uint32_t)(50 - lv) * 112u / 50u, BP_PY + 42u, (uint32_t)(50 - lv) * 112u / 50u, 6, UI_ACC);
-        lcd_rect(119, BP_PY + 38u, 2, 14, WHT);
-        return;
-    }
-    if (plus) {
-        ft_box(8, BP_PY + 10u, 224, "ADD A PEDAL", &FT_MD, WHT, UI_PANEL, 1);
-        ft_box(8, BP_PY + 38u, 224, "PUSH TO CHOOSE", &FT_SM, UI_DIM, UI_PANEL, 1);
-        return;
-    }
-    if (add) {
-        ft_box(8, BP_PY + 10u, 30, "<", &FT_MD, UI_ACC, UI_PANEL, 0); ft_box(202, BP_PY + 10u, 30, ">", &FT_MD, UI_ACC, UI_PANEL, 2);
-        ft_box(40, BP_PY + 10u, 160, bp_label(b), &FT_MD, BLK_COL[b], UI_PANEL, 1);
-        ft_box(8, BP_PY + 38u, 224, nm, &FT_SM, UI_DIM, UI_PANEL, 1);
-        return;
-    }
-    ft_box(8, BP_PY + 5u, 92, bp_label(b), &FT_MD, on ? WHT : UI_DIM, UI_PANEL, 0);
-    ft_box(102, BP_PY + 10u, 130, on ? nm : "OFF", &FT_SM, on ? col : UI_DIM, UI_PANEL, 2);
-    if (!n) return;
-    const uint32_t cw = 224u / (uint32_t)n;
-    for (int j = 0; j < n; j++) {
-        char t[16], l[12]; int i = 0;
-        const char *p = b == PX_B_EQ && n == 4 ? (j == 0 ? "LOW" : j == 1 ? "MID" : j == 2 ? "GAIN" : "HIGH") : px_param_name(b, PRESET.type[b], ks[j]);
-        for (; i < 11 && p[i] && p[i] != ' '; i++) l[i] = p[i];   /* (the first word: "BASS 80 HZ" -> BASS) */
-        l[i] = 0;
-        while (i && ft_width(&FT_SM, l) > cw - 8u) l[--i] = 0;   /* (never cut through a letter, nor touching the next) */
-        if (b == PX_B_PITCH && PRESET.type[b] == PX_PIT_BASSOCT && ks[j] == 3) { l[0] = 'T'; l[1] = 'O'; l[2] = 'N'; l[3] = 'E'; l[4] = 0; }
-        if (b == PX_B_COMP && l[0] == 'S' && l[1] == 'U') l[4] = 0;   /* SUST */
-        if (b == PX_B_COMP && l[0] == 'A' && l[1] == 'T') { l[2] = 'K'; l[3] = 0; }
-        bp_value(b, ks[j], t);
-        ft_box(8u + (uint32_t)j * cw, BP_PY + 31u, cw - 4u, l, &FT_SM, UI_DIM, UI_PANEL, 0);
-        ft_box(8u + (uint32_t)j * cw, BP_PY + 47u, cw - 4u, t, &FT_SM, on ? UI_TXT : UI_DIM, UI_PANEL, 0);
-    }
+    lcd_end();
+    char b[4]; num3(b, (uint32_t)v);
+    ft_box(BP_KX + 18u, BP_KY + 24u, 28, b, &FT_SM, ed ? UI_ACC : WHT, body, 1);
 }
 static void bp_play_top(int force)
 {
     if (force || uc.preset != cur_preset) {
         char b[4]; uint32_t n = cur_preset + 1u;
         b[0] = (char)('0' + n / 10u); b[1] = (char)('0' + n % 10u); b[2] = 0;
-        ft_box(6, 25, 80, b, &FT_XL, UI_ACC, UI_BG, 0);
+        ft_box(6, 34, 80, b, &FT_XL, UI_ACC, UI_BG, 0);
         uc.preset = cur_preset;
     }
     int nchg = force;
     for (int i = 0; i < 14; i++) if (uc.name[i] != PRESET.name[i]) nchg = 1;
     if (nchg) {
-        ft_box(90, 26, 146, PRESET.name, &FT_MD, UI_TXT, UI_BG, 0);
+        ft_box(8, 92, 228, PRESET.name, ft_width(&FT_NM, PRESET.name) <= 228u ? &FT_NM : &FT_MD, UI_TXT, UI_BG, 0);
+        if (ft_width(&FT_NM, PRESET.name) > 228u) lcd_rect(8, 115, 228, 9, UI_BG);   /* (a long name: the smaller letters) */
         for (int i = 0; i < 14; i++) uc.name[i] = PRESET.name[i];
     }
     int d = ui_dirty();
-    if (force || d != uc.dirty) { ft_box(90, 54, 70, d ? "EDITED" : "", &FT_SM, UI_ACC, UI_BG, 0); uc.dirty = d; }
+    if (force || d != uc.dirty) { ft_box(92, 50, 70, d ? "EDITED" : "", &FT_SM, UI_ACC, UI_BG, 0); uc.dirty = d; }
     /* the preset's volume (the GT page's PRESET LVL): the knob stops on it before the pedals, PUSH adjusts it */
     static int pv_key = -1;
     const int lv = PRESET.p[PX_B_GATE][PX_PATCH_LEVEL], ed = ui_mode == M_PVOL, sel = ui_pvol == 1 || ed;
     const int key = lv | sel << 8 | ed << 9;
-    if (force || key != pv_key) {
-        char b[16] = "VOL ";
-        const int t = (lv - 50) * 3;                   /* tenths of a dB */
-        b_str(b, t < 0 ? "-" : t > 0 ? "+" : ""); b_num(b, (uint32_t)(t < 0 ? -t : t) / 10u);
-        b_str(b, "."); b_num(b, (uint32_t)(t < 0 ? -t : t) % 10u);
-        const uint16_t bg = ed ? UI_ACC : sel ? C_CARD : UI_BG;
-        ui_rbox(160, 50, 78, 22, 5, sel ? (ed ? UI_ACC : WHT) : UI_BG, UI_BG);   /* the ring when the knob is on it */
-        ui_rbox(162, 52, 74, 18, 4, bg, sel ? (ed ? UI_ACC : WHT) : UI_BG);
-        ft_box(165, 53, 68, b, &FT_SM, ed ? BLK : sel ? WHT : UI_DIM, bg, 1);
-        pv_key = key;
-    }
+    if (force || key != pv_key) { bp_volume(lv > 100 ? 100 : lv, sel, ed); pv_key = key; }
 }
 static void bp_pedals(int force)
 {
@@ -619,7 +589,7 @@ static void bp_pedals(int force)
         bp_layout(v, n);
     }
     for (int i = 0; i < n; i++) bp_pedal(i, v[i]);
-    bp_panel(force);
+    bp_line(force);
 }
 static void bp_input(int force)        /* the input level, -60..0 dBFS: green, amber from -12, red from -3 */
 {
@@ -941,7 +911,6 @@ static void ui_render(void)
         if (scr == 0) {
             lcd_rect(0, 0, 240, S_H, UI_PANEL);
             lcd_rect(0, S_H, 240, F_Y - S_H, UI_BG);
-            lcd_rect(12, 76, 216, 1, C_LINE);
         } else
 #endif
         if (scr == 0) {
@@ -1078,7 +1047,7 @@ static void ui_push(void)
     }
 #endif
     if (ui_mode == M_CHAIN && ui_pvol) { ui_mode = M_PVOL; return; }
-    if (ui_mode == M_CHAIN) { ui_mode = M_BLOCK; ui_item = 0; }
+    if (ui_mode == M_CHAIN) { ui_mode = M_BLOCK; ui_item = PX_BASS && !PRESET.on[ui_blk] ? 1u : 0u; }   /* (one that is off: on its ON, PUSH again) */
     else if (ui_mode == M_BLOCK) {
         if (ui_item == 1u) PRESET.on[ui_blk] ^= 1u;
         else { ui_mode = M_EDIT; ui_sub = 0; }
@@ -1726,7 +1695,7 @@ static void ui_press(int b, uint32_t now)   /* a button's plain press: at its pr
         return;
     }
     if (b == UB_PUSH) {                        /* v42: a click on PLAY opens the block at once; a 2nd one soon after: MOVE it */
-        if (ug.clk && ui_mode == M_BLOCK && ui_item == 0u && ui_blk == ug.clk_blk) {
+        if (ug.clk && ui_mode == M_BLOCK && ui_item == (PX_BASS && !PRESET.on[ui_blk] ? 1u : 0u) && ui_blk == ug.clk_blk) {
             ug.clk = 0;
             ui_mode = M_CHAIN;
             ui_action(UA_MOVE);
