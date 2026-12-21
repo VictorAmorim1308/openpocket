@@ -65,6 +65,12 @@ footer a,.note a{color:inherit}
     OpenPocket Bass rodando no navegador, com a tela, os botões e o som (escolha "Device" pra tocar com sua interface de áudio).
     Nada é instalado e nada vai pra BlackBox.</p>
 
+  <section class="card" id="phone" hidden>
+    <p class="msg warn"><strong>Celular ou tablet:</strong> daqui não se instala nem se regrava firmware. Se o cabo ou o app
+      cair no meio da gravação, a pedaleira pode não ligar mais. Instale pelo computador (Chrome ou Edge).
+      Pelo celular use o <a href="editor.html">editor</a> e o <a href="backup.html">backup</a>.</p>
+  </section>
+
   <section class="card" id="nomidi" hidden>
     <p class="msg err" data-t="nomidi"></p>
   </section>
@@ -219,6 +225,10 @@ let access = null, up = null, manifest = null, lastDev = null, busy = false, off
 let sawV21 = false;
 
 if (!navigator.requestMIDIAccess) { $("nomidi").hidden = false; $("connect").disabled = true; }
+/* a phone or tablet (also an iPad that says "Mac"): nothing that writes the pedal's flash runs from here, only from a computer */
+const PHONE = /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const WRITES = ["install", "resume", "backoff", "uboot", "factory-uboot", "bankrestore"];
+$("phone").hidden = !PHONE;
 $("testchan").hidden = !CHANNEL;
 
 async function loadManifest() {
@@ -243,6 +253,7 @@ function showDev(d) {
   $("backoff").disabled = busy || !d || IS_OTA(d.id) || !official || official.model !== d.id.model ||
     (!official.known && !$("offok").checked);
   $("backoff").textContent = official?.product === BLACKBOX_V21 ? "Install V21 firmware" : t("backoff");
+  if (PHONE) for (const id of WRITES) $(id).disabled = true;
   if (!d) return;
   const id = d.id;
   const ota = IS_OTA(id);
@@ -298,7 +309,7 @@ async function packageFor(model) {
 }
 
 async function run(job, resultMessage) {
-  if (busy) return;
+  if (busy || PHONE) return;
   busy = true; stepAt = resultMessage ? -1 : 0; drawSteps(); $("bar").style.width = "0";
   setState(t("busy"), "warn");
   ["install", "backoff", "uboot", "connect", "verify-factory", "factory-uboot", "bankrestore"].forEach((id) => $(id).disabled = true);
@@ -410,7 +421,7 @@ async function showBank() {
   const k = await keptBank();
   $("bankinfo").textContent = k ? `Backup guardado neste navegador: ${k.firmware}, ${new Date(k.date).toLocaleString()}.`
     : "Nenhum backup guardado neste navegador.";
-  $("bankrestore").disabled = busy || !(k || bankPicked);
+  $("bankrestore").disabled = busy || PHONE || !(k || bankPicked);
 }
 $("bankfile").onchange = async (e) => {
   bankPicked = null;
@@ -438,7 +449,7 @@ async function bankRestore(after) {
   } finally { dev.link.close(); }
 }
 $("bankrestore").onclick = () => run(async () => { await bankRestore(false); return RESTORE_FIRMWARE; }, "Regravação terminada (veja abaixo).");
-$("uboot").onclick = async () => { try { await up.uboot(); log("UBOOT soft key sent"); } catch (e) { log(e.message); } };
+$("uboot").onclick = async () => { if (PHONE) return; try { await up.uboot(); log("UBOOT soft key sent"); } catch (e) { log(e.message); } };
 $("factory-uboot").onclick = () => run(
   () => up.uboot((id) => id.text === BLACKBOX_V21),
   "USB recovery requested. The Terminal recovery tool can now read the pedal."
