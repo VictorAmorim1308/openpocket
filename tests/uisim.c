@@ -370,6 +370,7 @@ static int bass_play(const char *d)
         memcpy(was, fb, sizeof was); full();
         CHECK(!memcmp(was, fb, sizeof was), "bass PLAY: drawn in steps it differs from drawn whole");
     }
+    CHECK(ft_width(&FT_SM, "MASTER 100") <= 84u, "bass PLAY: MASTER 100 is cut");
     /* the + adds one, HOME adds none */
     cur_preset = 3; load_preset(3); bp_slot = ~0u;
     for (int i = 0; i < 6; i++) PRESET.on[USED[i]] = USED[i] == PX_B_AMP || USED[i] == PX_B_CAB;

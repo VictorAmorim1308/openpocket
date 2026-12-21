@@ -200,7 +200,7 @@ static void draw_status(int force)
 #endif
         uc.vol = master_vol;
     }
-    if (!PX_BASS) lcd_rect(66, 0, 18, S_H, UI_PANEL);
+    if (!PX_BASS_UI) lcd_rect(66, 0, 18, S_H, UI_PANEL);
     lcd_rect(158, 0, ST_X - 158u, S_H, UI_PANEL);
     draw_battery(force);
 }
@@ -368,10 +368,10 @@ static void draw_info(int force)       /* the selected block: label, model (v42:
 #define BP_SY   131u                   /* the board: the pedals' top, their height (their rings 2 px outside) */
 #define BP_SH   50u
 #define BP_GAP  4u
-#define BP_LY   186u                   /* the line under it */
+#define BP_LY   183u                   /* the line under it */
 #define BP_KX   168u                   /* the volume's dial: 64 x 64 */
 #define BP_KY   26u
-#define BP_MY   213u                   /* the input meter */
+#define BP_MY   211u                   /* the input meter */
 #define BP_MX   30u
 #define BP_MW   204u
 #define BP_PLUS 0xFFu
@@ -518,7 +518,7 @@ static void bp_line(int force)                           /* what the knob is on:
     ft_box(112, BP_LY + 5u, 120, on ? nm : "OFF", &FT_SM, on ? BLK_COL[b] : UI_DIM, UI_BG, 2);
     lcd_rect(112, BP_LY + 20u, 120, 3, UI_BG);
 }
-/* the preset's volume as a dial: an arc open at the bottom that fills clockwise, a pointer, the figure, VOL. One stream of
+/* the preset's volume as a dial: an arc open at the bottom that fills clockwise, a pointer, the figure. One stream of
  * 64 x 64 pixels, smoothed at the edges: no flicker. (An angle is told by the side of a line it is on: no arctangent.) */
 static void bp_volume(int v, int sel, int ed)
 {
@@ -1047,7 +1047,7 @@ static void ui_push(void)
     }
 #endif
     if (ui_mode == M_CHAIN && ui_pvol) { ui_mode = M_PVOL; return; }
-    if (ui_mode == M_CHAIN) { ui_mode = M_BLOCK; ui_item = PX_BASS && !PRESET.on[ui_blk] ? 1u : 0u; }   /* (one that is off: on its ON, PUSH again) */
+    if (ui_mode == M_CHAIN) { ui_mode = M_BLOCK; ui_item = PX_BASS_UI && !PRESET.on[ui_blk] ? 1u : 0u; }   /* (one that is off: on its ON, PUSH again) */
     else if (ui_mode == M_BLOCK) {
         if (ui_item == 1u) PRESET.on[ui_blk] ^= 1u;
         else { ui_mode = M_EDIT; ui_sub = 0; }
@@ -1695,7 +1695,7 @@ static void ui_press(int b, uint32_t now)   /* a button's plain press: at its pr
         return;
     }
     if (b == UB_PUSH) {                        /* v42: a click on PLAY opens the block at once; a 2nd one soon after: MOVE it */
-        if (ug.clk && ui_mode == M_BLOCK && ui_item == (PX_BASS && !PRESET.on[ui_blk] ? 1u : 0u) && ui_blk == ug.clk_blk) {
+        if (ug.clk && ui_mode == M_BLOCK && ui_item == (PX_BASS_UI && !PRESET.on[ui_blk] ? 1u : 0u) && ui_blk == ug.clk_blk) {
             ug.clk = 0;
             ui_mode = M_CHAIN;
             ui_action(UA_MOVE);
