@@ -5,6 +5,7 @@
 // Step 1: the running firmware (the official one, or OpenPocket's ota.c) reads parts of the package and stages its
 // update loader, then resets into it. Step 2: the loader reads the whole image and writes it. In both steps the
 // device sends cmd 0x30 read requests on the package's logical image and the page answers them.
+import { ports, liveInputs, candidateInputs, outputFor, openPort } from "./pxports.js";
 
 const HS_QUERY = [0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7];
 const UPGRADE = [0xF0, 0x22, 0x24, 0x35, 0x7F, 0xF7];
@@ -127,13 +128,11 @@ export class Updater {
 
   // the first in/out pair (same port name) that answers the handshake and passes filter
   async find(filter) {
-    const outs = [...this.access.outputs.values()];
-    for (const input of this.access.inputs.values()) {
-      if (input.state === "disconnected") continue;
-      if (!PORT_RE.test(input.name || "")) continue;
-      const output = outs.find((o) => o.name === input.name) || (outs.length === 1 ? outs[0] : null);
+    const outs = ports(this.access, "outputs");
+    for (const input of candidateInputs(this.access, PORT_RE)) {
+      const output = outputFor(input, outs, PORT_RE);
       if (!output) continue;
-      try { await input.open(); await output.open(); } catch (_) { continue; }
+      await openPort(input); await openPort(output);
       const link = new Link(input, output);
       const id = await handshake(link, 2);
       if (id && (!filter || filter(id))) return { link, id, name: input.name };
@@ -151,7 +150,7 @@ export class Updater {
   }
 
   seen() {
-    const names = [...this.access.inputs.values()].filter((p) => p.state !== "disconnected").map((p) => p.name || "?");
+    const names = liveInputs(this.access).map((p) => p.name || "?");
     return names.length ? ` (MIDI: ${names.join(", ")})` : " (MIDI: -)";
   }
 

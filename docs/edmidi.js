@@ -6,6 +6,7 @@
 import { app, $, h, icon, on, emit, blk, typeOf, slotName, say, confirmDialog } from "./edcore.js";
 import { sendParam, setOn, setType } from "./edsound.js";
 import { selectPreset, stepPreset } from "./edpresets.js";
+import { liveInputs, openPort } from "./pxports.js";
 import { decode, ccParam, ccOn, ccToggle, ccType, ccTarget, resolve, action, learn, cleanMappings, sameTgt, NPAR } from "./pxmidi.js";
 
 const KEY = "openpocket-midi-v1";
@@ -43,16 +44,20 @@ function pedalMeaning(m) {
 }
 
 // ---- the other devices ----
-const isPedal = (input) => app.ed && app.ed.link && input === app.ed.link.input;
+// (by id or name too: the iPhone apps' Web MIDI may hand out a new object for the same port each time)
+const isPedal = (input) => {
+  const p = app.ed && app.ed.link && app.ed.link.input;
+  return !!p && (input === p || (input.id && input.id === p.id) || (!input.id && input.name === p.name));
+};
 function listen() {
   heard.clear();
   // only once the pedal is known: while it is being looked for, its own port must keep the handler the search gave it
   if (!app.access || app.conn !== "ready") return;
-  for (const input of app.access.inputs.values()) {
-    if (isPedal(input) || input.state === "disconnected") continue;
+  for (const input of liveInputs(app.access)) {
+    if (isPedal(input)) continue;
     heard.set(input.id || input.name, input.name || "MIDI device");
     input.onmidimessage = (ev) => fromController(input, ev.data);
-    if (input.open) Promise.resolve(input.open()).catch(() => { });
+    openPort(input);
   }
 }
 function note(from, m, meaning, kind = "") {

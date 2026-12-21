@@ -3,6 +3,7 @@
 // Request / reply, one at a time; STATE frames the pedal pushes while watched go to onState.
 
 import { PORT_RE } from "./pxota.js";
+import { ports, candidateInputs, outputFor, openPort } from "./pxports.js";
 import { pack7, SLOT_BYTES } from "./pxnam.js";
 import { IR_BYTES, IR_CHUNK } from "./pxir.js";
 
@@ -114,12 +115,11 @@ export class Editor {
 
   // the first OpenPocket port that answers INFO
   async connect() {
-    const outs = [...this.access.outputs.values()];
-    for (const input of this.access.inputs.values()) {
-      if (input.state === "disconnected" || !PORT_RE.test(input.name || "")) continue;
-      const output = outs.find((o) => o.name === input.name) || (outs.length === 1 ? outs[0] : null);
+    const outs = ports(this.access, "outputs");
+    for (const input of candidateInputs(this.access, PORT_RE)) {
+      const output = outputFor(input, outs, PORT_RE);
       if (!output) continue;
-      try { await input.open(); await output.open(); } catch (_) { continue; }
+      await openPort(input); await openPort(output);
       this.link = { input, output };
       input.onmidimessage = (ev) => this._onMessage(ev.data);
       try {

@@ -4,6 +4,7 @@
 
 import { app, $, h, icon, on, emit, say, busy } from "./edcore.js";
 import { Editor } from "./pxedit.js";
+import { liveInputs } from "./pxports.js";
 import { initPresets, loadBank, refreshSlots, refreshBank, stepPreset, save, comparing, compareSlotChanged, compareBeforeUnload } from "./edpresets.js";
 import { initSound } from "./edsound.js";
 import { initModels, loadAssets } from "./edmodels.js";
@@ -133,7 +134,7 @@ const GATE = {
   ],
   searching: () => [h("h1", { text: "Looking for the pedal…" }), h("p", { class: "dim", text: "If the browser asks to use MIDI devices, allow it." })],
   notfound: () => {
-    const seen = app.access ? [...app.access.inputs.values()].filter((i) => i.state !== "disconnected").map((i) => i.name || "unnamed device") : [];
+    const seen = app.access ? liveInputs(app.access).map((i) => i.name || "unnamed device") : [];
     return [
       h("h1", { text: "No pedal answered" }),
       h("p", { id: "seen", text: seen.length ? `The browser sees ${seen.length === 1 ? "this MIDI device" : "these MIDI devices"}: ${seen.join(", ")}. None answered as a pedal running OpenPocket.` : "The browser sees no MIDI device at all." }),
