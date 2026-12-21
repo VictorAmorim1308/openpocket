@@ -339,8 +339,70 @@ static int overhaul(const char *d)
     return 0;
 }
 
+#if PX_BASS
+/* OpenPocket Bass: PLAY as a pedalboard. The knob only moves the ring and changes the panel: the board keeps still
+ * (21 Dec 2026: it stopped on the pedals that were off too, and each one redrew the whole board at another size) */
+static int bass_play(const char *d)
+{
+    static uint16_t was[240 * 240];
+    static const uint8_t USED[6] = {PX_B_GATE, PX_B_PITCH, PX_B_COMP, PX_B_EQ, PX_B_AMP, PX_B_CAB};
+    for (uint32_t set = 0; set < 64u; set++) {           /* every set of pedals */
+        cur_preset = 1 + (set & 1u); load_preset(cur_preset); bp_slot = ~0u;
+        int on = 0;
+        for (int i = 0; i < 6; i++) { PRESET.on[USED[i]] = set >> i & 1u; on += set >> i & 1u; }
+        ui_blk = PX_B_AMP; ui_pvol = 0; ui_mode = M_CHAIN; ui_item = 0; full();
+        for (int i = 0; i < 240 * 240; i++) CHECK(fb[i] != POISON, "bass PLAY: a pixel is never drawn");
+        const int stops = 1 + on + (on < 6);             /* the VOL, each pedal that is on, the + */
+        int seen = 0;
+        while (ui_pvol != 1) { ui_turn(-1, 0); ui_render(); CHECK(++seen < 9, "bass PLAY: the knob never reaches the VOL"); }
+        px_preset_t before = PRESET;
+        for (int k = 0; k < stops; k++) {
+            memcpy(was, fb, sizeof was);
+            const uint32_t b0 = bp_set; bp_rect at[7]; memcpy(at, bp_at, sizeof at);
+            ui_turn(1, 0); ui_render();
+            CHECK(bp_set == b0 && !memcmp(at, bp_at, sizeof at), "bass PLAY: the knob moved the pedals");
+            CHECK(ui_pvol || PRESET.on[ui_blk], "bass PLAY: the knob stopped on a pedal that is off");
+            for (int y = 0; y < 240; y++) for (int x = 0; x < 240; x++)      /* outside the volume, the board, the panel, the footer */
+                if (fb[y * 240 + x] != was[y * 240 + x] && !(y >= 50 && y < 72 && x >= 160) && !(y >= 78 && y < 205) && y < 222) { printf("bass PLAY: the knob changed %d,%d\n", x, y); return 1; }
+        }
+        CHECK(ui_pvol == 1, "bass PLAY: the knob comes round to the VOL");
+        CHECK(!memcmp(&before, &PRESET, sizeof before), "bass PLAY: browsing changes the sound");
+        memcpy(was, fb, sizeof was); full();
+        CHECK(!memcmp(was, fb, sizeof was), "bass PLAY: drawn in steps it differs from drawn whole");
+    }
+    /* the + adds one, HOME adds none */
+    cur_preset = 3; load_preset(3); bp_slot = ~0u;
+    for (int i = 0; i < 6; i++) PRESET.on[USED[i]] = USED[i] == PX_B_AMP || USED[i] == PX_B_CAB;
+    ui_blk = PX_B_AMP; ui_pvol = 0; ui_mode = M_CHAIN; full(); shot(d, "bass_amp_cab");
+    ui_turn(1, 0); ui_render(); shot(d, "bass_cab");
+    ui_turn(1, 0); CHECK(ui_pvol == 2, "bass +: after the last pedal"); ui_render(); shot(d, "bass_plus");
+    tap(UB_PUSH); CHECK(ui_mode == M_ADD, "bass +: PUSH offers the pedals"); ui_render(); shot(d, "bass_add");
+    tap(UB_HOME); CHECK(ui_mode == M_CHAIN && ui_pvol == 2, "bass +: HOME adds none");
+    tap(UB_PUSH); while (bp_add != PX_B_COMP) ui_turn(1, 0);
+    tap(UB_PUSH); CHECK(PRESET.on[PX_B_COMP] && ui_blk == PX_B_COMP && !ui_pvol && ui_mode == M_CHAIN, "bass +: the pedal is on the board, on, selected");
+    ui_render(); shot(d, "bass_added");
+    /* switched off on its page: it stays on the board, dark, until another preset */
+    ui_enter_block(PX_B_COMP); ui_enter_block(PX_B_COMP); CHECK(!PRESET.on[PX_B_COMP], "bass: off"); tap(UB_HOME); ui_render(); shot(d, "bass_off_kept");
+    CHECK(ui_blk == PX_B_COMP && (bp_keep >> PX_B_COMP & 1u), "bass: a pedal switched off stays on the board");
+    /* a block opened by its button and left off does not come on the board */
+    ui_enter_block(PX_B_EQ); ui_home(); ui_render(); CHECK(ui_blk != PX_B_EQ && !(bp_keep >> PX_B_EQ & 1u), "bass: a look at a page puts nothing on the board");
+    tap(UB_FSUP); ui_render(); CHECK(!bp_keep, "bass: another preset starts afresh");
+    for (int i = 0; i < 6; i++) PRESET.on[USED[i]] = 1;
+    ui_blk = PX_B_EQ; full(); shot(d, "bass_all_eq"); ui_blk = PX_B_GATE; ui_render(); shot(d, "bass_all_gate");
+    ui_blk = PX_B_PITCH; ui_move_start(); ui_turn(1, 0); ui_render(); shot(d, "bass_move"); ui_move_drop();
+    while (ui_pvol != 1) ui_turn(-1, 0);
+    ui_render(); shot(d, "bass_vol"); tap(UB_PUSH); ui_turn(1, 1); ui_render(); shot(d, "bass_vol_edit"); tap(UB_PUSH);
+    ui_enter_block(PX_B_AMP); full(); shot(d, "bass_amp_page");
+    printf("bass PLAY: ok\n");
+    return 0;
+}
+#endif
 int main(int argc, char **argv)
 {
+#if PX_BASS
+    if (bass_play(argc > 1 ? argv[1] : ".")) return 1;
+    if (argc > 2) return 0;                             /* (the bass screens alone) */
+#endif
     const char *d = argc > 1 ? argv[1] : ".";
     load_preset(9);
     cur_preset = 9;
