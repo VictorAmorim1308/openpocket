@@ -7,7 +7,8 @@
  *     turn the lows upside down: what CLN PHASE is for);
  *  4. BASS CHORUS keeps a 41 Hz low E untouched and moves a 1 kHz tone;
  *  5. BASS PEQ's mid reaches 40 Hz and its texts read in Hz;
- *  5b. BASS OCTAVE: on plucked low notes (strong 2nd harmonic, decaying) the sub is one octave down and steady;
+ *  5b, 5c. BASS OCTAVE and OC-2: every partial of a plucked note comes out at half, a quarter or twice its pitch, at its
+ *     own level, and nothing between them; 5d. they sound from the attack on, on every note of a fast line;
  *  6. the tuner (firmware/px_audio.h, its code copied here) reads the strings of a 5-string bass within 2 cents. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,6 +57,14 @@ static void run_plain(const px_preset_t *p, const float *in, float *out, int nfr
 }
 
 static float rms(const float *x, int n) { double s = 0; for (int i = 0; i < n; i++) s += (double)x[i] * x[i]; return (float)sqrt(s / n); }
+
+static float tone(const float *x, float hz)            /* a partial's level over the test note's 0.25..1.25 s */
+{
+    const float co = 2.0f * cosf(6.2831853f * hz / 44100.0f);
+    double s0, s1 = 0, s2 = 0;
+    for (int i = 55125; i < 99225; i++) { const float w = 0.5f - 0.5f * cosf(6.2831853f * (float)(i - 55125) / 44100.0f); s0 = x[i] * w + co * s1 - s2; s2 = s1; s1 = s0; }
+    return (float)sqrt(s1 * s1 + s2 * s2 - co * s1 * s2) + 1e-9f;
+}
 
 /* the tuner, as in firmware/px_audio.h (between its markers) */
 static uint32_t pxc_status __attribute__((unused));
@@ -366,27 +375,15 @@ int main(void)
                 p.on[PX_B_GATE] = 1; p.p[PX_B_GATE][PX_PATCH_LEVEL] = 50;
                 p.on[PX_B_PITCH] = 1; p.type[PX_B_PITCH] = PX_PIT_BASSOCT;
                 p.p[PX_B_PITCH][0] = 0; p.p[PX_B_PITCH][1] = up ? 0 : 100; p.p[PX_B_PITCH][2] = up ? 100 : 0;
-                p.p[PX_B_PITCH][3] = 40; p.p[PX_B_PITCH][4] = 0;
+                p.p[PX_B_PITCH][3] = 100; p.p[PX_B_PITCH][4] = 0;
                 run_plain(&p, in, out, 132288);
-                /* Goertzel over the note's 0.25..1.25 s: the target (f/2 or 2f) against f, f/2, 2f, 3f/2 */
-                const float tgt = up ? 2.0f * HZ[k] : 0.5f * HZ[k];
-                const float cand[4] = {0.5f * HZ[k], HZ[k], 1.5f * HZ[k], 2.0f * HZ[k]};
-                float pw[4], pt = 0;
-                for (int c = 0; c < 4; c++) {
-                    const float w = 2.0f * 3.14159265f * cand[c] / 44100.0f, co = 2.0f * cosf(w);
-                    double s0 = 0, s1 = 0, s2 = 0;
-                    for (int i = 55125; i < 99225; i++) { s0 = out[i] + co * s1 - s2; s2 = s1; s1 = s0; }
-                    pw[c] = (float)(s1 * s1 + s2 * s2 - co * s1 * s2);
-                    if (cand[c] == tgt) pt = pw[c];
-                }
-                float other = 0;
-                for (int c = 0; c < 4; c++)                 /* (1.5 f: the sub's own 3rd harmonic, a square's) */
-                    if (cand[c] != tgt && !(!up && c == 2) && pw[c] > other) other = pw[c];
-                const float lv = 20 * log10f(rms(out + 55125, 44100) / (rms(in + 55125, 44100) + 1e-9f));
-                char m[140];
-                snprintf(m, sizeof m, "%s %.1f Hz, %s: %.1f Hz is %.1f dB above the strongest other; level %+.1f dB against the input",
-                         NM[k], HZ[k], up ? "UP +1" : "SUB -1", tgt, 10 * log10f(pt / (other + 1e-30f)), lv);
-                CHECK(10 * log10f(pt / (other + 1e-30f)) > (up ? -6.0f : 10.0f) && lv > -9.0f && lv < 9.0f, m);   /* (an analog octave up is never pure) */
+                const float m0 = up ? 2.0f : 0.5f;       /* the note's 1st and 2nd partials, shifted; beside them, nothing */
+                const float d1 = 20 * log10f(tone(out, m0 * HZ[k]) / tone(in, HZ[k])), d2 = 20 * log10f(tone(out, 2 * m0 * HZ[k]) / tone(in, 2 * HZ[k]));
+                const float bad = 20 * log10f((tone(out, m0 * 1.5f * HZ[k]) + tone(out, m0 * 0.5f * HZ[k])) / tone(out, m0 * (h2 > h1 ? 2.0f : 1.0f) * HZ[k]));
+                char m[160];
+                snprintf(m, sizeof m, "%s %.1f Hz, %s: its partials at %.1f and %.1f Hz, %+.1f and %+.1f dB; between them %.0f dB",
+                         NM[k], HZ[k], up ? "UP +1" : "SUB -1", m0 * HZ[k], 2 * m0 * HZ[k], d1, d2, bad);
+                CHECK(d1 > (up ? -5.0f : 2.0f) && d1 < 9.0f && d2 > (up ? -4.0f : 0.0f) && d2 < 9.0f && bad < -20.0f, m);
             }
         }
     }
@@ -410,21 +407,51 @@ int main(void)
             p.on[PX_B_GATE] = 1; p.p[PX_B_GATE][PX_PATCH_LEVEL] = 50;
             p.on[PX_B_PITCH] = 1; p.type[PX_B_PITCH] = PX_PIT_OC2; p.p[PX_B_PITCH][o] = 100;
             run_plain(&p, in, out, 132288);
-            float pw[6];
-            for (int c = 0; c < 6; c++) {
-                const float co = 2.0f * cosf(6.2831853f * HZ[k] / (float)(1 << o) * (float)(c + 1) / 44100.0f);
-                double s0, s1 = 0, s2 = 0;
-                for (int i = 55125; i < 99225; i++) { s0 = out[i] + co * s1 - s2; s2 = s1; s1 = s0; }
-                pw[c] = (float)(s1 * s1 + s2 * s2 - co * s1 * s2);
-            }
-            float other = 0;
-            for (int c = 1; c < 6; c++) if (pw[c] > other) other = pw[c];
+            const float f = HZ[k] / (float)(1 << o), a1 = tone(out, f), a2 = tone(out, 2 * f), bad = tone(out, 1.5f * f) + tone(out, 0.5f * f);
             char m[140];
-            snprintf(m, sizeof m, "OC-2, %.1f Hz: OCT %d is %.1f dB above its own strongest harmonic", HZ[k], o, 10 * log10f(pw[0] / other));
-            CHECK(10 * log10f(pw[0] / other) > 4.0f, m);
+            snprintf(m, sizeof m, "OC-2, %.1f Hz: OCT %d at %.1f Hz, %+.1f dB on the note's; its 2nd %+.1f dB beside it, between them %.0f dB", HZ[k], o, f,
+                     20 * log10f(a1 / tone(in, HZ[k])), 20 * log10f(a2 / a1), 20 * log10f(bad / (a1 + a2)));
+            CHECK(a1 > tone(in, HZ[k]) && a2 < a1 * h2 / h1 * 1.3f && bad < 0.1f * (a1 + a2), m);
         }
     }
 #endif
+    printf("5d. the octaves, on time\n");
+    {   /* a line in sixteenths at 115, notes leaping over the neck, the last one still ringing: the time from each attack to
+         * the octave's (half its level, over one period), and the gaps in it after that */
+        static const float HZ[8] = {41.20f, 82.41f, 41.20f, 98.00f, 55.00f, 146.83f, 73.42f, 110.00f};
+        enum { NN = 24, D = 5760 };
+        static float in[NN * D], out[NN * D];
+        double ph = 0;
+        for (int i = 0; i < NN * D; i++) {
+            const int k = i / D, j = i % D;
+            const float en = 0.4f * (j < 40 ? (float)j / 40.0f : expf(-(float)j / 12000.0f)), a = (float)ph;
+            in[i] = en * (0.5f * sinf(a) + 0.8f * sinf(2 * a + 0.7f) + 0.4f * sinf(3 * a + 1.9f));
+            ph += 6.28318530718 * HZ[k % 8] / 44100.0; if (ph > 6.28318530718) ph -= 6.28318530718;
+        }
+        for (int t = 0; t < (PX_BASS ? 2 : 1); t++) {
+            px_preset_t p;
+            memset(&p, 0, sizeof p); px_order_default(p.order);
+            p.on[PX_B_GATE] = 1; p.p[PX_B_GATE][PX_PATCH_LEVEL] = 50;
+            p.on[PX_B_PITCH] = 1; p.type[PX_B_PITCH] = (uint8_t)(t ? PX_PIT_OC2 : PX_PIT_BASSOCT); p.p[PX_B_PITCH][1] = 100; p.p[PX_B_PITCH][3] = 40;
+            run_plain(&p, in, out, NN * D);
+            float worst = 0; int gaps = 0, all = 0;
+            for (int k = 1; k < NN; k++) {
+                const int T = (int)(44100.0f / HZ[k % 8]), a = k * D;
+                float ref = 0; int up = -1;
+                for (int i = a + D / 2; i + 2 * T < a + D; i += 64) { const float r = rms(out + i, 2 * T); if (r > ref) ref = r; }
+                for (int i = a; i + T < a + D; i += 32) {
+                    const float r = rms(out + i, T);
+                    if (up < 0 && r > 0.5f * ref) up = i - a;
+                    if (up >= 0) { all++; gaps += r < 0.3f * ref; }
+                }
+                if (up < 0) up = D;
+                if ((float)up / 44.1f > worst) worst = (float)up / 44.1f;
+            }
+            char m[140];
+            snprintf(m, sizeof m, "%s: the octave within %.0f ms of every attack, gone %.1f %% of the time", t ? "OC-2" : "BASS OCTAVE", worst, 100.0f * (float)gaps / (float)all);
+            CHECK(worst < 22.0f && gaps * 33 <= all, m);
+        }
+    }
     printf("6. tuner\n");
     {
         static const float HZ[] = {30.87f, 41.20f, 55.00f, 73.42f, 98.00f, 130.81f, 196.0f, 261.6f};

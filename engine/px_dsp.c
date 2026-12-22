@@ -68,22 +68,13 @@ static inline float sin_hq(float ph)                   /* refined parabola (0.1 
 static inline float lfo_tri(float ph) { return 4.0f * px_abs(ph - 0.5f) - 1.0f; }
 /* OpenPocket Bass: the bass blocks' state, outside px_engine (its RAM region is full; one engine on the pedal, as the
  * IR's convolution): USER IR's BLEND (ir_bl, ramped from ir_bz) and CLN PHASE (ir_cg: +1 / -1); BASS CHORUS's X-OVER
- * on the wet and the dry; BASS OCTAVE's envelope (attack, release) and the octave up's filter, set at 1.25 x the note
- * found (oct_n: samples since the last) */
+ * on the wet and the dry */
 static struct {
     float ir_bl, ir_bz, ir_cg; int ir_src;           /* ir_src: BLEND SRC, 0 = DI (the amp's input), 1 = AMP (the IR's input) */
     float nam_base;                                    /* the loaded capture's output level (its trim), before LEVEL */
     float ir_lv;                                       /* CAB LEVEL (OpenPocket Bass), on the IR's output */
     px_bq mod_hpw, mod_hpd;
-    float oct_ea, oct_er;
-    px_bq oct_ua, oct_ub, oct_h1, oct_h2;
-    int oct_n;
-    float oct_trk, oct_pk, oct_nk, oct_pkd, oct_amp, oct_ak, oct_fc;   /* BASS OCTAVE: the tracking filter's top, the */
-    float oct_fe, oct_se, oct_be, oct_fka, oct_fkr, oct_sk;            /* peaks held for the trigger, the sub's level; the */
-    int oct_hold, oct_lt, oct_rn, oct_rt, oct_rc;               /* (oct_rn, oct_rt, oct_rp..: the raw period, before the tracking filter) */
-    float o2_f1, o2_f2, o2_prev, o2_fc; int o2_arm;   /* OC-2: the two flip-flops, the filtered note before, the note its filters are set for; armed: turn at the next zero */
-    float oct_rp, oct_rnk, oct_rprev, oct_ug;                                              /* input's fast and slow envelopes (a new note), the */
-} pxb;                                                                 /* filtered one's (the octave up's level) */
+} pxb;
 float *px_cln_w;
 const float *px_cln_r;
 static inline float f01(uint8_t v) { return (float)(v > 100 ? 100 : v) * 0.01f; }
@@ -1074,6 +1065,50 @@ static void rc_dyn(px_engine *e)
     }
 }
 
+/* ---- OpenPocket Bass: BASS OCTAVE and OC-2 (v55) ----
+ * The octaves are the player's own string, read back at half (SUB -1, OCT 1), a quarter (OCT 2) or twice (UP +1) its
+ * speed: they sound from the attack on, whatever the note, where the dividers before v55 had to find the note first and
+ * went silent or jumped while they looked for it. A reader that goes slower falls behind the string: every period or so it
+ * jumps ahead by whole periods of the note, where the wave is the same (6 ms from the one to the other), and at a new
+ * note's attack straight to it. The period is where the string's last 20 ms look most like an earlier piece of themselves
+ * (octv_look, a few lags a block); while there is none (a slap, a chord, a slide) the jump goes to the best match there is.
+ * All of it runs at a quarter of the rate (12 kHz: a bass's octaves have nothing above). */
+#define OV_N   PX_PS_N                 /* the string's ring (e->ps_buf: BASS OCTAVE and OC-2 use no shifter): 170 ms */
+#define OV_CN  256                     /* the same at 3 kHz, the lows only, for the period: 85 ms */
+#define OV_CW  60                      /* what is compared: 20 ms */
+#define OV_CL  112                     /* the longest period: 37 ms, under the low B's 32 */
+typedef struct { float d, d0, xf; } ov_rd;   /* a reader: how far behind it is (12 kHz samples), the one it comes from, 0..1 between them */
+static struct {
+    px_bq aa, ab, hp, s1, s2, u1;                      /* before the ring; (12 kHz:) under the low B, the subs'; the up's */
+    float ring[OV_CN], look[OV_CW + OV_CL + 2];        /* the ring at 3 kHz, the piece of it being looked at */
+    float l1, l2, lk, fs;                              /* 12 kHz */
+    float fe, se, fa, fr, sk;                          /* the string's fast and slow envelopes: a new note */
+    float ea, bc, bq; int bl, at;                      /* the look: the piece's energy, the best match, where it is */
+    float T, q, nc[OV_CL + 1];                         /* the period (12 kHz samples), how sure (0..1); each lag's match */
+    ov_rd r[3];                                        /* SUB (half), SUB 2 (a quarter), UP (twice) */
+    float y0[2], y1[2], amp, f0;                       /* the subs' and the up's last two samples; OC-2: its level, the note its filters are set for */
+    float dry, g[3];
+    int w, cw, dec, c4, hold, oc2;
+} ov;
+static void oct_rc(px_engine *e, int t, const uint8_t *q)
+{
+    const float sr = e->sr;
+    ov.fs = sr * 0.25f;
+    bq_lowpass(&ov.aa, sr, 2500.0f, 0.54f); bq_lowpass(&ov.ab, sr, 2500.0f, 1.31f);
+    bq_highpass(&ov.hp, ov.fs, 22.0f, 0.7f);
+    ov.lk = 1.0f - expf(-6.2832f * 160.0f / ov.fs);
+    ov.fa = 1.0f - expf(-1.0f / (0.001f * sr)); ov.fr = 1.0f - expf(-1.0f / (0.030f * sr)); ov.sk = 1.0f - expf(-1.0f / (0.150f * sr));
+    ov.dry = f01(q[0]); ov.oc2 = t == PX_PIT_OC2;
+    if (ov.T < 1.0f) ov.T = ov.fs / 55.0f;
+    if (ov.oc2) {                                      /* dark and hollow, as its flip-flops: a filter on each octave, following the note */
+        ov.g[0] = f01(q[1]) * 2.4f; ov.g[1] = f01(q[2]) * 2.8f; ov.g[2] = 0.0f; ov.f0 = 0.0f;
+    } else {
+        const float fc = 60.0f + f01(q[3]) * 540.0f;   /* SUB TONE */
+        bq_lowpass(&ov.s1, ov.fs, fc, 0.54f); bq_lowpass(&ov.s2, ov.fs, fc, 1.0f);
+        bq_lowpass(&ov.u1, sr, 2500.0f, 0.7f);
+        ov.g[0] = f01(q[1]) * 2.1f; ov.g[1] = 0.0f; ov.g[2] = f01(q[2]) * 1.2f;
+    }
+}
 static void rc_pitch(px_engine *e)
 {
     const px_preset_t *p = &e->cur;
@@ -1091,39 +1126,8 @@ static void rc_pitch(px_engine *e)
         bq_highpass(&e->oct_uphp, sr, 60.0f, 0.7f);
         e->oct_dry = f01(q[0]); e->oct_s1 = f01(q[1]) * 2.5f; e->oct_s2 = f01(q[2]) * 2.5f; e->oct_up = f01(q[3]) * 2.0f;
         break;
-    case PX_PIT_OC2:                                   /* (the same tracking; its own octaves) */
-    case PX_PIT_BASSOCT:                               /* OpenPocket Bass: a flip-flop divider. The tracking filter (two */
-        /* low-passes, oct_ua/ub) sits at 0.8 x the note found, so the fundamental stays the strongest partial even when the
-         * string's 2nd harmonic is louder (the low E and B) and the divider never counts the harmonic. A new note (the
-         * input's fast envelope jumping over its slow one) starts it again from the bottom, 30 Hz, and it climbs by at most
-         * 25 % a period to the note, up to 520 Hz (the G string's 24th fret): from the low B to the top of the neck. The
-         * trigger fires at 40 % of the held peak (no chatter as the note decays); the peaks are forgotten at a new note.
-         * The sub's level follows the input's envelope, the octave up's the filtered note's brought to the input's level. */
-        bq_lowpass(&e->oct_lp, sr, 700.0f, 0.6f);
-        bq_highpass(&pxb.oct_h1, sr, 14.0f, 0.6f);    /* (below the low B: the pluck's slow swell, which a tracking filter */
-        bq_highpass(&pxb.oct_h2, sr, 14.0f, 0.6f);    /* low under a high note would pass, and count, instead of the note) */
-        pxb.oct_trk = 520.0f;
-        if (pxb.oct_fc < 30.0f) {                      /* (first time only: a knob turned mid-note keeps the tracking) */
-            pxb.oct_fc = 30.0f;
-            bq_lowpass(&pxb.oct_ua, sr, 30.0f, 0.6f); bq_lowpass(&pxb.oct_ub, sr, 30.0f, 0.6f);
-        }
-        pxb.oct_pkd = expf(-1.0f / (0.025f * sr));
-        pxb.oct_ak = 1.0f - expf(-1.0f / (0.010f * sr));
-        pxb.oct_fka = 1.0f - expf(-1.0f / (0.001f * sr)); pxb.oct_fkr = 1.0f - expf(-1.0f / (0.030f * sr));
-        pxb.oct_sk = 1.0f - expf(-1.0f / (0.150f * sr));
-        bq_lowpass(&e->oct_sublp, sr, 60.0f + f01(q[3]) * 540.0f, 0.7f);   /* the square's edges: 60..600 Hz */
-        bq_lowpass(&e->oct_sublp2, sr, 60.0f + f01(q[3]) * 540.0f, 0.5f);
-        bq_lowpass(&e->oct_bp, sr, 1200.0f, 0.7f);    /* the octave up: the note's fundamental rectified */
-        bq_highpass(&e->oct_uphp, sr, 50.0f, 0.7f);
-        pxb.oct_ea = expf(-1.0f / (0.002f * sr)); pxb.oct_er = expf(-1.0f / (0.06f * sr));
-        e->oct_dry = f01(q[0]); e->oct_s1 = f01(q[1]) * 1.0f; e->oct_s2 = 0.0f; e->oct_up = f01(q[2]) * 2.5f;   /* (SUB 100: +3 dB on the note) */
-        if (t == PX_PIT_OC2) {
-            const float f0 = pxb.oct_fc * 1.25f;       /* (its filters follow the note: they leave each octave's fundamental on top) */
-            bq_lowpass(&e->oct_sublp, sr, f0 * 1.1f, 0.6f); bq_lowpass(&e->oct_sublp2, sr, f0 * 0.3f, 0.7f); pxb.o2_fc = pxb.oct_fc;
-            e->oct_s1 = f01(q[1]) * 1.5f; e->oct_s2 = f01(q[2]) * 3.2f; e->oct_up = 0.0f;
-            if (pxb.o2_f1 == 0.0f) pxb.o2_f1 = pxb.o2_f2 = 1.0f;
-        }
-        break;
+    case PX_PIT_OC2:
+    case PX_PIT_BASSOCT: oct_rc(e, t, q); break;       /* OpenPocket Bass (v55: oct_run) */
     case PX_PIT_POLYOCT:                               /* two delay-line shifters: -12 and +12 */
         e->ps_nv = 2; e->ps_dry = f01(q[0]);
         e->ps_W[0] = 1400.0f; e->ps_inc[0] = 0.5f / 1400.0f; e->ps_lvl[0] = f01(q[1]) * 1.2f;
@@ -2391,7 +2395,7 @@ static void px_recalc(px_engine *e)
 void px_engine_init(px_engine *e, float sr)
 {
     memset(e, 0, sizeof(*e));
-    memset(&pxb, 0, sizeof pxb);
+    memset(&pxb, 0, sizeof pxb); memset(&ov, 0, sizeof ov);
     e->sr = sr;
     e->oct_ff = 1.0f; e->oct_ff2 = 1.0f;
     e->dly_type = -1;
@@ -3435,6 +3439,147 @@ static __attribute__((noinline)) void syn_organ_run(px_engine *e, int organ, flo
     }
     e->dn = ((n0 - 1) & 1) ? 1e-15f : -1e-15f;
 }
+/* OpenPocket Bass: BASS OCTAVE, OC-2 (oct_rc says how they work) */
+static inline float ov_at(const float *r, int w, float d)   /* the ring d samples ago */
+{
+    float p = (float)(w + OV_N - 1) - d;
+    if (p >= (float)OV_N) p -= (float)OV_N;
+    return rd_frac(r, OV_N - 1, p);
+}
+static void ov_look(void)              /* the period: 16 of its lags a call (a call every 16 samples of 12 kHz: 1.3 ms), then the choice */
+{
+    if (ov.at < 0) {                                   /* a new look: the last 57 ms, laid out in a row, the newest first */
+        for (int i = 0; i < OV_CW + OV_CL + 2; i++) ov.look[i] = ov.ring[(ov.cw - 1 - i) & (OV_CN - 1)];
+        float a = 1e-12f;
+        for (int i = 0; i < OV_CW; i++) a += ov.look[i] * ov.look[i];
+        ov.ea = a; ov.at = 6; ov.bc = 0.0f;
+        float b = 1e-12f;
+        for (int i = 0; i < OV_CW; i++) b += ov.look[6 + i] * ov.look[6 + i];
+        ov.bq = b;                                     /* (the energy at the lag, kept up as it goes) */
+    }
+    const float *const x = ov.look;
+    for (int n = 0; n < 16 && ov.at <= OV_CL; n++, ov.at++) {
+        const float *const y = x + ov.at;
+        float c = 0.0f;
+        for (int i = 0; i < OV_CW; i += 4) c += x[i] * y[i] + x[i + 2] * y[i + 2];   /* (every other one: the lows have no more) */
+        ov.nc[ov.at] = c > 0.0f ? 4.0f * c * c / (ov.ea * ov.bq) : 0.0f;
+        if (ov.nc[ov.at] > ov.bc) ov.bc = ov.nc[ov.at];
+        ov.bq += y[OV_CW] * y[OV_CW] - y[0] * y[0];
+        if (ov.bq < 1e-12f) ov.bq = 1e-12f;
+    }
+    if (ov.at <= OV_CL) return;
+    ov.at = -1;
+    ov.q = ov.bc;
+    if (ov.bc < 0.6f) return;                          /* (no clear note: the last one's period stays) */
+    for (int l = 7; l < OV_CL; l++) {                  /* the shortest lag about as good as the best: the note, not two of its periods */
+        const float a = ov.nc[l - 1], b = ov.nc[l], c = ov.nc[l + 1];
+        if (b < a || b < c) continue;
+        const float k = a - 2.0f * b + c, o = k < -1e-9f ? 0.5f * (a - c) / k : 0.0f;
+        if (b - 0.25f * (a - c) * o < 0.93f * ov.bc) continue;   /* (its top, between two lags) */
+        ov.T = 4.0f * ((float)l + o);
+        break;
+    }
+}
+/* a jump of about j samples (towards now: positive) from d: the nearest one where the wave is the same (64 points of 12 kHz
+ * around the reader, 5 ms, compared by their differences) */
+static float ov_match(const float *r, float d, float j, int span)
+{
+    float ref[32], best = 1e30f, e0 = 0.0f, e1 = 0.0f, e2 = 0.0f, bj = j;
+    const float nd = d - j - (float)span, back = nd < 32.0f ? (float)(33 - (nd > 0.0f ? (int)nd : 0)) : 0.0f;   /* (what is not played yet cannot be compared) */
+    for (int i = 0; i < 32; i++) ref[i] = ov_at(r, ov.w, d + back - 32.0f + 2.0f * (float)i);
+    float pe = 1e30f, ppe = 1e30f;
+    for (int s = -span; s <= span + 1; s++) {
+        float er = 1e29f;
+        if (s <= span && d - j - (float)s >= 2.0f) {
+            er = 0.0f;
+            for (int i = 0; i < 32; i++) { const float v = r[(ov.w - 1 - (int)(d - j - (float)s + back - 32.0f + 2.0f * (float)i)) & (OV_N - 1)] - ref[i]; er += v * v; }
+        }
+        if (pe < best) { best = pe; bj = j + (float)(s - 1); e0 = ppe; e1 = pe; e2 = er; }
+        ppe = pe; pe = er;
+    }
+    const float k = e0 - 2.0f * e1 + e2, fr = d - bj;  /* between two samples; (the comparison read whole ones) */
+    bj += fr - (float)(int)fr;
+    if (e0 < 1e28f && e2 < 1e28f && k > 1e-12f) bj += 0.5f * (e0 - e2) / k;
+    return bj;
+}
+static float ov_read(const float *r, ov_rd *v, float rate)
+{
+    const float XF = 1.0f / 64.0f, near = 4.0f;       /* 5.3 ms from the one to the other */
+    v->d += 1.0f - rate; v->d0 += 1.0f - rate;
+    if (v->xf >= 1.0f) {
+        const float T = ov.T;
+        float j = 0.0f;
+        if (rate < 1.0f) {                             /* behind by a period (or 6 ms): as many periods ahead as there are */
+            const float m = T > 72.0f ? T : 72.0f;
+            if (v->d >= near + m + 2.0f) j = (float)(int)((v->d - near) / T) * T;
+        } else if (v->d < 64.0f + near) {              /* it runs into now: periods back */
+            j = -(float)((int)(72.0f / T) + 1) * T;
+        }
+        if (j != 0.0f) {
+            v->d0 = v->d; v->d -= ov_match(r, v->d, j, 5); v->xf = 0.0f;
+            if (v->d < 1.0f) v->d = 1.0f;
+        }
+    }
+    float y = ov_at(r, ov.w, v->d);
+    if (v->xf < 1.0f) {
+        const float g = v->xf * v->xf * (3.0f - 2.0f * v->xf);
+        y = g * y + (1.0f - g) * ov_at(r, ov.w, v->d0);
+        v->xf += XF;
+    }
+    return y;
+}
+static __attribute__((noinline)) void oct_run(px_engine *e, float *xb, int n, float strim)
+{
+    static const float RATE[3] = {0.5f, 0.25f, 2.0f};
+    float *const r = e->ps_buf;
+    const int up = !ov.oc2 && ov.g[2] > 0.0f;
+    for (int k = 0; k < n; k++) {
+        const float x = xb[k], ax = px_abs(x);
+        ov.fe += (ax - ov.fe) * (ax > ov.fe ? ov.fa : ov.fr);
+        ov.se += (ov.fe - ov.se) * ov.sk;
+        const float l = bq_run(&ov.ab, bq_run(&ov.aa, x));
+        if (ov.hold > 0) ov.hold--;
+        else if (ov.fe > 1.8f * ov.se + 0.001f) {      /* a new note: the slow readers go to its attack (3 ms ago: the envelope took that) */
+            ov.hold = (int)(0.05f * e->sr); ov.se = ov.fe;
+            for (int v = 0; v < 2; v++) if (ov.r[v].d > 48.0f) { ov.r[v].d0 = ov.r[v].d; ov.r[v].d = 36.0f; ov.r[v].xf = 0.25f; }
+            ov.at = -1;
+        }
+        if (++ov.dec >= 4) {
+            ov.dec = 0;
+            const float s = bq_run(&ov.hp, l + e->dn);
+            r[ov.w] = s; if (++ov.w >= OV_N) ov.w = 0;
+            ov.l1 += ov.lk * (s - ov.l1); ov.l2 += ov.lk * (ov.l1 - ov.l2);
+            if (++ov.c4 >= 16) ov.c4 = 0;
+            if (!(ov.c4 & 3)) { ov.ring[ov.cw] = ov.l2; ov.cw = (ov.cw + 1) & (OV_CN - 1); }
+            if (!ov.c4) ov_look();
+            if (ov.oc2 && !ov.c4) {
+                const float f = ov.fs / ov.T;
+                if (f > ov.f0 * 1.04f || f < ov.f0 * 0.96f) {
+                    ov.f0 = f;
+                    bq_lowpass(&ov.s1, ov.fs, f * 0.8f, 0.8f); bq_lowpass(&ov.s2, ov.fs, f * 0.45f, 0.8f);
+                }
+            }
+            float y[2] = {0.0f, 0.0f};
+            for (int v = 0; v < 2; v++) if (ov.g[v] > 0.0f) y[v] = ov_read(r, &ov.r[v], RATE[v]);
+            ov.y0[0] = ov.y1[0]; ov.y0[1] = ov.y1[1];
+            if (ov.oc2) {                              /* a little squarer than the string (its level kept), then its filters */
+                ov.amp += (ov.fe - ov.amp) * ov.sk * 16.0f;
+                const float a = ov.amp * 0.8f + 1e-4f, ia = 1.0f / a;
+                ov.y1[0] = 0.0f;
+                if (ov.g[0] > 0.0f) ov.y1[0] = bq_run(&ov.s1, px_tanh(y[0] * ia) * a) * ov.g[0];
+                if (ov.g[1] > 0.0f) ov.y1[0] += bq_run(&ov.s2, px_tanh(y[1] * ia) * a) * ov.g[1];
+            } else {
+                ov.y1[0] = bq_run(&ov.s2, bq_run(&ov.s1, y[0] * ov.g[0]));
+                ov.y1[1] = up ? ov_read(r, &ov.r[2], RATE[2]) * ov.g[2] : 0.0f;
+            }
+        }
+        const float t = 0.25f * (float)(ov.dec + 1);
+        float y = x * ov.dry + ov.y0[0] + (ov.y1[0] - ov.y0[0]) * t;
+        if (up) y += bq_run(&ov.u1, ov.y0[1] + (ov.y1[1] - ov.y0[1]) * t);
+        xb[k] = y * strim;
+    }
+    e->dn = ((n - 1) & 1) ? 1e-15f : -1e-15f;
+}
 /* PITCH's shifters: POLY OCT, WHAMMY, HARMONY, DETUNE */
 static __attribute__((noinline)) void pitch_run(px_engine *e, int whammy, float *xb, int n0, float strim)
 {
@@ -4006,6 +4151,7 @@ PX_HOT void px_engine_part(px_engine *e, const float *in, float *out, int n, int
             }
             os_down(e->os_a, ub, xb, n, PX_OVERSAMPLE);
         }
+        if (sblk == PX_B_PITCH && p->on[PX_B_PITCH] && (pit_t == PX_PIT_BASSOCT || pit_t == PX_PIT_OC2)) { oct_run(e, xb, n, strim); goto faded; }
         if (PX_BASS && sblk == PX_B_COMP && cmp_t == PX_CMP_VCA) { vca_run(e, xb, n, strim); goto faded; }
         /* v40.4: the blocks that run over the block pass by pass (above); the others sample by sample, below */
 #if PX_RUNS
@@ -4013,7 +4159,7 @@ PX_HOT void px_engine_part(px_engine *e, const float *in, float *out, int n, int
             syn_organ_run(e, syn_t == PX_SYN_ORGAN, xb, n, strim);
             goto faded;
         }
-        if (sblk == PX_B_PITCH && p->on[PX_B_PITCH] && pit_t != PX_PIT_OCTAVER && pit_t != PX_PIT_BASSOCT && pit_t != PX_PIT_OC2) {
+        if (sblk == PX_B_PITCH && p->on[PX_B_PITCH] && pit_t != PX_PIT_OCTAVER) {
             pitch_run(e, pit_t == PX_PIT_WHAMMY, xb, n, strim);
             goto faded;
         }
@@ -4078,84 +4224,6 @@ PX_HOT void px_engine_part(px_engine *e, const float *in, float *out, int n, int
                     float u = px_abs(bq_run(&e->oct_bp, x));
                     u = bq_run(&e->oct_uphp, u);
                     x = x * e->oct_dry + s1 * e->oct_s1 + s2 * e->oct_s2 + u * e->oct_up;
-                } else if (pit_t == PX_PIT_BASSOCT || pit_t == PX_PIT_OC2) {   /* OpenPocket Bass */
-                    const float ax = px_abs(x);
-                    pxb.oct_fe += (ax - pxb.oct_fe) * (ax > pxb.oct_fe ? pxb.oct_fka : pxb.oct_fkr);
-                    pxb.oct_se += (pxb.oct_fe - pxb.oct_se) * pxb.oct_sk;
-                    const float r = bq_run(&pxb.oct_h2, bq_run(&pxb.oct_h1, bq_run(&e->oct_lp, x)));
-                    {   /* the raw period: the note's on the high strings, its 2nd harmonic's on a low string plucked at the
-                         * bridge; a new note starts the tracking filter under it (0.4 / 0.55 x), from where it climbs */
-                        pxb.oct_rp = r > pxb.oct_rp ? r : pxb.oct_rp * pxb.oct_pkd;
-                        pxb.oct_rnk = -r > pxb.oct_rnk ? -r : pxb.oct_rnk * pxb.oct_pkd;
-                        if (pxb.oct_rn < 1 << 20) pxb.oct_rn++;
-                        if (pxb.oct_rprev <= 0.0f && r > 0.4f * pxb.oct_rp) {
-                            const int rt = pxb.oct_rn, rsame = rt > pxb.oct_rt - pxb.oct_rt / 10 && rt < pxb.oct_rt + pxb.oct_rt / 10;
-                            pxb.oct_rprev = 1.0f; pxb.oct_rt = rt; pxb.oct_rn = 0;
-                            ++pxb.oct_rc;
-                            if (rt > (int)(sr / 650.0f) && rt < (int)(sr / 25.0f) && (pxb.oct_rc == 2 || rsame)) {
-                                /* a new note's first whole period, or a raw period seen twice: the tracking filter at least
-                                 * half of it (the raw is the note, or its 2nd harmonic on a low string plucked at the bridge:
-                                 * then the filter sits on the note, and the harmonic is still 24 dB down) */
-                                const float fr = sr / (float)rt;
-                                float fc = (pxb.oct_rc == 2 ? (fr > 100.0f ? 0.55f : 0.4f) : 0.5f) * fr;
-                                fc = fc < 30.0f ? 30.0f : fc > pxb.oct_trk ? pxb.oct_trk : fc;
-                                if (pxb.oct_rc == 2 || fc > pxb.oct_fc * 1.03f) {
-                                    if (pxb.oct_rc == 2) pxb.oct_pk = pxb.oct_nk = 0.0f;
-                                    pxb.oct_fc = fc;
-                                    bq_lowpass(&pxb.oct_ua, sr, fc, 0.6f); bq_lowpass(&pxb.oct_ub, sr, fc, 0.6f);
-                                }
-                            }
-                        } else if (pxb.oct_rprev > 0.0f && r < -0.4f * pxb.oct_rnk) pxb.oct_rprev = -1.0f;
-                    }
-                    if (pxb.oct_hold > 0) pxb.oct_hold--;
-                    else if (pxb.oct_fe > 1.8f * pxb.oct_se + 0.001f) {   /* a new note */
-                        pxb.oct_hold = (int)(0.06f * sr); pxb.oct_se = pxb.oct_fe;   /* (the slow one takes the new level) */
-                        pxb.oct_rp = pxb.oct_rnk = 0.0f; pxb.oct_rc = 0;
-                    }
-                    const float b = bq_run(&pxb.oct_ub, bq_run(&pxb.oct_ua, r));
-                    const float a = px_abs(b);
-                    pxb.oct_pk = b > pxb.oct_pk ? b : pxb.oct_pk * pxb.oct_pkd;
-                    pxb.oct_nk = -b > pxb.oct_nk ? -b : pxb.oct_nk * pxb.oct_pkd;
-                    e->oct_env = a + (e->oct_env - a) * (a > e->oct_env ? pxb.oct_ea : pxb.oct_er);
-                    pxb.oct_amp += (pxb.oct_fe - pxb.oct_amp) * pxb.oct_ak;
-                    if (pxb.oct_n < 1 << 20) pxb.oct_n++;
-                    if (e->oct_prev <= 0.0f && b > 0.4f * pxb.oct_pk && pxb.oct_pk > 1e-7f) {
-                        e->oct_prev = 1.0f; e->oct_ff = -e->oct_ff; pxb.o2_arm = 1;
-                        const int T = pxb.oct_n;         /* a period: the tracking filter follows the note */
-                        pxb.oct_n = 0;
-                        const int same = T > pxb.oct_lt - pxb.oct_lt / 10 && T < pxb.oct_lt + pxb.oct_lt / 10;
-                        pxb.oct_lt = T;
-                        if (T > (int)(sr / 650.0f) && T < (int)(sr / 25.0f)) {
-                            float fc = 0.8f * sr / (float)T;   /* up by at most 25 % a period (one harmonic counted by */
-                            if (fc > pxb.oct_fc * 1.25f) fc = pxb.oct_fc * 1.25f;   /* mistake cannot pull the filter */
-                            if (!same && fc < pxb.oct_fc * 0.8f) fc = pxb.oct_fc * 0.8f;   /* up to it); down at once only for */
-                            if (fc < 30.0f) fc = 30.0f;        /* a period seen twice (one trigger missed is not a lower note) */
-                            if (fc > pxb.oct_trk) fc = pxb.oct_trk;
-                            if (fc > pxb.oct_fc * 1.03f || fc < pxb.oct_fc * 0.97f) {   /* (no retuning for a jitter) */
-                                pxb.oct_fc = fc;
-                                bq_lowpass(&pxb.oct_ua, sr, fc, 0.6f); bq_lowpass(&pxb.oct_ub, sr, fc, 0.6f);
-                            }
-                        }
-                    } else if (e->oct_prev > 0.0f && b < -0.4f * pxb.oct_nk) e->oct_prev = -1.0f;
-                    float ug = pxb.oct_amp / (e->oct_env + 1e-5f);   /* the filtered note at the input's level, its */
-                    if (ug > 40.0f) ug = 40.0f;                      /* gain smoothed (the envelopes ripple at the note) */
-                    pxb.oct_ug += (ug - pxb.oct_ug) * pxb.oct_sk;
-                    if (pit_t == PX_PIT_OC2) {           /* turned over where the wave crosses zero: no step, no click */
-                        if (pxb.o2_arm && pxb.o2_prev > 0.0f && b <= 0.0f) {
-                            pxb.o2_arm = 0; pxb.o2_f1 = -pxb.o2_f1; if (pxb.o2_f1 > 0.0f) pxb.o2_f2 = -pxb.o2_f2;
-                            if (pxb.oct_fc > pxb.o2_fc * 1.05f || pxb.oct_fc < pxb.o2_fc * 0.95f) {
-                                const float f0 = pxb.oct_fc * 1.25f;
-                                pxb.o2_fc = pxb.oct_fc; bq_lowpass(&e->oct_sublp, sr, f0 * 1.1f, 0.6f); bq_lowpass(&e->oct_sublp2, sr, f0 * 0.3f, 0.7f);
-                            }
-                        }
-                        pxb.o2_prev = b;
-                        const float o1 = b * pxb.oct_ug * pxb.o2_f1;
-                        x = x * e->oct_dry + bq_run(&e->oct_sublp, o1) * e->oct_s1 + bq_run(&e->oct_sublp2, o1 * pxb.o2_f2) * e->oct_s2;
-                    } else {
-                    const float s1 = bq_run(&e->oct_sublp2, bq_run(&e->oct_sublp, e->oct_ff * pxb.oct_amp));
-                    const float u = bq_run(&e->oct_bp, bq_run(&e->oct_uphp, a * pxb.oct_ug));
-                    x = x * e->oct_dry + s1 * e->oct_s1 + u * e->oct_up;
-                    }
                 } else {
 #if !PX_RUNS                                           /* (with the runs: pitch_run) */
                     e->ps_buf[e->ps_w] = x;
