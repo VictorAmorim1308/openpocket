@@ -1074,20 +1074,25 @@ static void rc_dyn(px_engine *e)
  * 20 ms look most like an earlier piece of themselves (ov_look, a few lags a block), and each turn is put where the wave is as
  * it was at the last one (ov_match). For the first moments of a note, a slap or a chord, the turns are at the wave's zeros.
  * UP +1 is the string read back at twice its speed, going back by whole periods, from the one to the other in 5 ms.
- * What is turned over is the string without its brightness (dk: two low-passes that follow the note), as
- * a bass with its tone down into that pedal: a string's upper partials, turned over, are what makes an octave harsh.
  * The string's own partials make that octave what it is: a bright bass sounds driven, a dark one like a synthesizer. OC-2
- * keeps that. BASS OCTAVE turns over the string (without its brightness: dk) only till the note is known, some 40 ms; from
- * there a wave of two partials in step with the turns, as loud as the string is, so any bass sounds as the pedal did with a
- * dark one (sure: from the one to the other).
+ * keeps that. BASS OCTAVE takes from the string only which note, when and how loud: its wave is four plain sines at the
+ * strengths the pedal has with a dark bass, running on its own (nothing pulls it back in step: that was heard as a saw), tuned
+ * by every period's own length (Ts), as loud as the string over exactly one of its periods (amp1). A new note is looked for in
+ * what is its own only, and taken when two looks agree, 30 to 80 ms after the pluck; till then the string's lows sound.
  * All of it runs at a quarter of the rate (12 kHz: a bass's octaves have nothing above). */
 #define OV_N   PX_PS_N                 /* the string's ring (e->ps_buf: BASS OCTAVE and OC-2 use no shifter): 170 ms */
 #define OV_CN  256                     /* the same at 3 kHz, the lows only, for the period: 85 ms */
 #define OV_CW  60                      /* what is compared: 20 ms */
-#define OV_P1  0.0f                    /* BASS OCTAVE's wave: a sine and its double, the second a quarter turn behind, */
-#define OV_P2 -1.57f
-#define OV_B2  0.75f                   /* this strong: turned over, the pedal's recorded octave (f/2 -1.9, 3f/2 -6.9, 5f/2 -10.5 dB) */
-#define OV_AMP 0.5f                    /* beside the string's strength */
+#define OV_A1  0.80f                   /* BASS OCTAVE's wave, plain sines at the pedal's recorded strengths (0.80, 0.45, 0.30, 0.07), turned */
+#define OV_P3  0.785f
+#define OV_P5  0.0f
+#define OV_P7  2.618f
+#define OV_AG  0.02f                   /* two looks at a new note agree when they are this near, */
+#define OV_SURE 0.8f                   /* each at least this like itself, */
+#define OV_WMIN 16                     /* over 5 ms or more */
+#define OV_PRE 1.7f                    /* the string's lows before that, beside the wave */
+#define OV_TK  0.25f                   /* how much each period counts in the tuning */
+#define OV_AMP 1.1f                    /* beside the string's strength */
 #define OV_CLEAR 0.95f                 /* a look this sure moves a note already known at once */
 #define OV_LOW  1.0f                   /* the octave's lowest partial, the rest: set, with the string's brightness, beside a recording of the */
 #define OV_REST 0.7f                   /* pedal itself (a riff clean, then through its octave alone): SUB TONE 70 is within 1.5 dB of it, f/2 .. 7f/2 */
@@ -1098,7 +1103,7 @@ static struct {
     float ring[OV_CN], look[OV_CW + OV_CL + 2];        /* the ring at 3 kHz, the piece of it being looked at */
     float l1, l2, lk, fs;                              /* 12 kHz */
     float fe, se, fa, fr, sk;                          /* the string's fast and slow envelopes: a new note */
-    float dk[2], dark, b2, e2, amp1, sure, Tn;                                 /* the string without its brightness, how much of it (times the note) */
+    float dk[2], dark, l3, l4, e2, amp1, sure, Tn, Ts, ph, a3, a5, a7; int en, n3;                                 /* the string without its brightness, how much of it (times the note) */
     float ea, bc, bq; int bl, at;                      /* the look: the piece's energy, the best match, where it is */
     float T, q, nc[OV_CL + 1]; int ok, on;             /* the period (12 kHz samples), how sure; each lag's match; looks that agreed, samples since the attack */
     float since, tgt, s1v, s2v, nkf, prv, fw[2]; int f1, f2, arm, lock;   /* the turns: since the last, till the next, which way up (smoothed) */
@@ -1116,10 +1121,10 @@ static void oct_rc(px_engine *e, int t, const uint8_t *q)
     ov.lk = 1.0f - expf(-6.2832f * 160.0f / ov.fs);
     ov.fa = 1.0f - expf(-1.0f / (0.001f * sr)); ov.fr = 1.0f - expf(-1.0f / (0.030f * sr)); ov.sk = 1.0f - expf(-1.0f / (0.150f * sr));
     ov.oc2 = t == PX_PIT_OC2;
-    ov.b2 = OV_B2 * (0.4f + 0.86f * f01(q[3]));
+    { const float x = f01(q[3]), b = 0.25f + 1.07f * x; ov.a3 = 0.45f * (0.6f + 0.57f * x); ov.a5 = 0.30f * b; ov.a7 = 0.075f * b * b; }   /* SUB TONE */
     ov.dark = ov.oc2 ? 8.0f : 3.0f;
     ov.dry = f01(q[0]);
-    if (ov.T < 1.0f) ov.T = ov.fs / 55.0f;
+    if (ov.T < 1.0f) ov.T = ov.Ts = ov.fs / 55.0f;
     bq_highpass(&ov.lo, ov.fs, 30.0f, 0.7f);
     if (ov.oc2) {                                      /* dark and hollow, as its flip-flops: a filter on each octave, following the note */
         ov.g[0] = f01(q[1]) * 2.4f; ov.g[1] = f01(q[2]) * 2.8f; ov.g[2] = 0.0f; ov.f0 = 0.0f;
@@ -3125,6 +3130,11 @@ static inline float ov_at(const float *r, int w, float d)   /* the ring d sample
 static void ov_look(void)              /* the period: 16 of its lags a call (a call every 16 samples of 12 kHz: 1.3 ms), then the choice */
 {
     if (ov.at < 0) {                                   /* a new look: the last 57 ms, laid out in a row, the newest first */
+        ov.n3 = OV_CW + OV_CL;
+        if (!ov.oc2 && ov.on < 4 * (OV_CW + OV_CL) && !ov.ok) {   /* a new note: only what is its own, so it is known after 1.3 of its periods */
+            ov.n3 = ov.on / 4;
+            if (ov.n3 < 26) return;
+        }
         for (int i = 0; i < OV_CW + OV_CL + 2; i++) ov.look[i] = ov.ring[(ov.cw - 1 - i) & (OV_CN - 1)];
         float a = 1e-12f;
         for (int i = 0; i < OV_CW; i++) a += ov.look[i] * ov.look[i];
@@ -3134,6 +3144,33 @@ static void ov_look(void)              /* the period: 16 of its lags a call (a c
         ov.bq = b;                                     /* (the energy at the lag, kept up as it goes) */
     }
     const float *const x = ov.look;
+    if (ov.n3 < OV_CW + OV_CL) {
+        int end = 0;
+        for (int n = 0; n < 16; n++, ov.at++) {
+            const int w = ov.n3 - ov.at < OV_CW ? ov.n3 - ov.at : OV_CW;
+            if (ov.at > OV_CL || w < OV_WMIN) { end = 1; break; }
+            const float *const y = x + ov.at;
+            float c = 0.0f, a = 1e-12f, b = 1e-12f;
+            for (int i = 0; i < w; i += 2) { c += x[i] * y[i]; a += x[i] * x[i]; b += y[i] * y[i]; }
+            ov.nc[ov.at] = c > 0.0f ? c * c / (a * b) : 0.0f;
+        }
+        if (!end) return;
+        const int nl = ov.at - 1;
+        ov.at = -1; ov.bc = 0.0f;
+        for (int l = 7; l < nl; l++) if (ov.nc[l] >= ov.nc[l - 1] && ov.nc[l] >= ov.nc[l + 1] && ov.nc[l] > ov.bc) ov.bc = ov.nc[l];
+        if (ov.bc < OV_SURE) return;
+        for (int l = 7; l < nl; l++) {
+            const float a = ov.nc[l - 1], b = ov.nc[l], c = ov.nc[l + 1];
+            if (b < a || b < c) continue;
+            const float k = a - 2.0f * b + c, o = k < -1e-9f ? 0.5f * (a - c) / k : 0.0f;
+            if (b - 0.25f * (a - c) * o < 0.85f * ov.bc) continue;
+            const float T = 4.0f * ((float)l + o);     /* (two looks have to agree: the pluck itself looks like another note) */
+            if (T > ov.Tn * (1.0f - OV_AG) && T < ov.Tn * (1.0f + OV_AG)) { ov.T = ov.Ts = T; ov.ok = 1; }
+            ov.Tn = T;
+            break;
+        }
+        return;
+    }
     for (int n = 0; n < 16 && ov.at <= OV_CL; n++, ov.at++) {
         const float *const y = x + ov.at;
         float c = 0.0f;
@@ -3158,8 +3195,8 @@ static void ov_look(void)              /* the period: 16 of its lags a call (a c
         ov.Tn = T;
         if (ov.ok > 0 && !ov.oc2) {                               /* a note known: another one (a hammered one has no attack) when it is clear, or twice the same */
             if (!near && !twice && ov.bc < OV_CLEAR) break;
-            if (!near) ov.tgt = T;
-        } else ov.ok = near && ov.on > 240;            /* (the same twice, 20 ms into the note) */
+            if (!near) ov.tgt = ov.Ts = T;
+        } else { ov.ok = near && ov.on > 240; if (!ov.lock) ov.Ts = T; }            /* (the same twice, 20 ms into the note) */
         ov.T = T;
         break;
     }
@@ -3217,9 +3254,10 @@ static void ov_flip(const float *r)
         if (zc && ov.since > 24.0f) {
             fl = 1;
             if (ov.ok >= 1) { ov.lock = 1; ov.tgt = ov.T; }
-        }
+        } else if (ov.ok >= 1 && !ov.oc2) { ov.lock = 1; ov.tgt = ov.T; if (ov.since > ov.T) ov.since = ov.T; }
     } else if (ov.since >= ov.tgt) {                   /* a period on, where the wave is as it was at the last one */
-        const float J = ov_match(r, ov.T + 8.0f, ov.T, 5), e = ov.since - J;
+        const float J = ov_match(r, ov.T + 10.0f, ov.T, 8), e = ov.since - J;
+        if (J > ov.T * 0.95f && J < ov.T * 1.05f) { const float d = J / ov.Ts - 1.0f; ov.Ts += (J - ov.Ts) * (ov.sure < 0.3f || d > 0.012f || d < -0.012f ? 0.7f : OV_TK); }   /* (the tuning: every period's own length, averaged) */
         fl = 1;
         ov.tgt = J - (e > 4.0f ? 4.0f : e < -4.0f ? -4.0f : e);
     }
@@ -3269,18 +3307,30 @@ static __attribute__((noinline)) void oct_run(px_engine *e, float *xb, int n, fl
                 ov_flip(r);
                 const float kd = 2.0f * w * ov.dark, k1 = kd / (1.0f + kd);
                 ov.dk[0] += (s - ov.dk[0]) * k1; ov.dk[1] += (ov.dk[0] - ov.dk[1]) * k1;
-                float m = ov.dk[1];
+                const float m = ov.dk[1];
                 const float e = s * s;
-                ov.e2 += (e - ov.e2) * (e > ov.e2 ? 0.04f : 0.0035f);   /* the string's strength: 4 ms up, 24 ms down, its ripple smoothed */
-                ov.amp1 += (sqrtf(ov.e2) - ov.amp1) * 0.03f;
-                if (!ov.oc2) {
-                    ov.sure += ((ov.lock ? 1.0f : 0.0f) - ov.sure) * 0.01f;
-                    const float th = 6.2831853f * (ov.since / (ov.tgt + 1e-3f));
-                    m += (ov.amp1 * OV_AMP * (sinf(th + OV_P1) + ov.b2 * sinf(2.0f * th + OV_P2)) - m) * ov.sure;
+                {                                      /* the string's strength over just one period of the note: no ripple */
+                    const int n = (int)(ov.Ts + 0.5f);
+                    const float a = r[(ov.w - 1 - ov.en) & (OV_N - 1)];
+                    ov.e2 += e - a * a;
+                    for (; ov.en < n; ov.en++) { const float c = r[(ov.w - 1 - ov.en) & (OV_N - 1)]; ov.e2 += c * c; }
+                    for (; ov.en > n; ov.en--) { const float c = r[(ov.w - ov.en) & (OV_N - 1)]; ov.e2 -= c * c; }
+                    if (!(ov.w & 511)) { ov.e2 = 0.0f; for (int i = 0; i < n; i++) { const float c = r[(ov.w - 1 - i) & (OV_N - 1)]; ov.e2 += c * c; } }   /* (what rounding left) */
+                    if (ov.e2 < 0.0f) ov.e2 = 0.0f;
                 }
+                ov.amp1 += (sqrtf(ov.e2 / ov.Ts) - ov.amp1) * 0.012f;
                 const float z = m * ov.s1v;
                 ov.fw[0] += (z - ov.fw[0]) * w / (1.0f + w);   /* (half as steep as the note: its octave's lowest partial) */
                 y[0] = z * OV_REST + ov.fw[0] * OV_LOW;
+                if (!ov.oc2) {
+                    ov.l3 += 0.036f * (ov.l2 - ov.l3); ov.l4 += 0.05f * (ov.l3 - ov.l4);   /* (70 and 95 Hz) */
+                    y[0] = ov.l4 * OV_PRE;             /* (till the note is known: the string's own lowest, not turned over: round) */
+                    ov.sure += ((ov.lock ? 1.0f : 0.0f) - ov.sure) * 0.01f;
+                    if (ov.sure < 0.05f) ov.ph = 0.5f * ((float)ov.f1 + (ov.since < ov.T ? ov.since / ov.T : 1.0f));   /* (starts where the string's octave is) */
+                    ov.ph += 0.5f / ov.Ts; if (ov.ph >= 1.0f) ov.ph -= 1.0f;
+                    const float a = 6.2831853f * ov.ph, w = OV_A1 * sinf(a) + ov.a3 * sinf(3.0f * a + OV_P3) + ov.a5 * sinf(5.0f * a + OV_P5) + ov.a7 * sinf(7.0f * a + OV_P7);
+                    y[0] += (ov.amp1 * OV_AMP * w - y[0]) * ov.sure;
+                }
                 ov.fw[1] += (y[0] - ov.fw[1]) * 0.15f;  /* (OC-2: its second divider after its first one's filter) */
                 y[1] = ov.fw[1] * ov.s2v;
             }
