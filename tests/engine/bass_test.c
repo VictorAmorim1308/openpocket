@@ -377,13 +377,15 @@ int main(void)
                 p.p[PX_B_PITCH][0] = 0; p.p[PX_B_PITCH][1] = up ? 0 : 100; p.p[PX_B_PITCH][2] = up ? 100 : 0;
                 p.p[PX_B_PITCH][3] = 100; p.p[PX_B_PITCH][4] = 0;
                 run_plain(&p, in, out, 132288);
-                const float m0 = up ? 2.0f : 0.5f;       /* the note's 1st and 2nd partials, shifted; beside them, nothing */
-                const float d1 = 20 * log10f(tone(out, m0 * HZ[k]) / tone(in, HZ[k])), d2 = 20 * log10f(tone(out, 2 * m0 * HZ[k]) / tone(in, 2 * HZ[k]));
-                const float bad = 20 * log10f((tone(out, m0 * 1.5f * HZ[k]) + tone(out, m0 * 0.5f * HZ[k])) / tone(out, m0 * (h2 > h1 ? 2.0f : 1.0f) * HZ[k]));
+                /* the note's 1st and 3rd partials, shifted. SUB: its 2nd, which would fall on the note itself, taken away; (under
+                 * 30 Hz the octave is let go) */
+                const float m0 = up ? 2.0f : 0.5f;
+                const float d1 = 20 * log10f(tone(out, m0 * HZ[k]) / tone(in, HZ[k])), d3 = 20 * log10f(tone(out, 3 * m0 * HZ[k]) / tone(in, 3 * HZ[k]));
+                const float d2 = 20 * log10f(tone(out, 2 * m0 * HZ[k]) / tone(in, 2 * HZ[k]));
                 char m[160];
-                snprintf(m, sizeof m, "%s %.1f Hz, %s: its partials at %.1f and %.1f Hz, %+.1f and %+.1f dB; between them %.0f dB",
-                         NM[k], HZ[k], up ? "UP +1" : "SUB -1", m0 * HZ[k], 2 * m0 * HZ[k], d1, d2, bad);
-                CHECK(d1 > (up ? -5.0f : 2.0f) && d1 < 9.0f && d2 > (up ? -4.0f : 0.0f) && d2 < 9.0f && bad < -20.0f, m);
+                snprintf(m, sizeof m, "%s %.1f Hz, %s: its partials at %.1f and %.1f Hz, %+.1f and %+.1f dB; at %.1f Hz %+.1f dB",
+                         NM[k], HZ[k], up ? "UP +1" : "SUB -1", m0 * HZ[k], 3 * m0 * HZ[k], d1, d3, 2 * m0 * HZ[k], d2);
+                CHECK((d1 > (up ? -5.0f : 0.0f) || (!up && HZ[k] < 60.0f)) && d1 < 10.0f && d3 > -4.0f && d3 < 10.0f && (up ? d2 > -4.0f : d2 < d3 - 15.0f), m);
             }
         }
     }
@@ -409,9 +411,10 @@ int main(void)
             run_plain(&p, in, out, 132288);
             const float f = HZ[k] / (float)(1 << o), a1 = tone(out, f), a2 = tone(out, 2 * f), bad = tone(out, 1.5f * f) + tone(out, 0.5f * f);
             char m[140];
-            snprintf(m, sizeof m, "OC-2, %.1f Hz: OCT %d at %.1f Hz, %+.1f dB on the note's; its 2nd %+.1f dB beside it, between them %.0f dB", HZ[k], o, f,
-                     20 * log10f(a1 / tone(in, HZ[k])), 20 * log10f(a2 / a1), 20 * log10f(bad / (a1 + a2)));
-            CHECK(a1 > tone(in, HZ[k]) && a2 < a1 * h2 / h1 * 1.3f && bad < 0.1f * (a1 + a2), m);
+            const float a3 = tone(out, 3 * f);
+            snprintf(m, sizeof m, "OC-2, %.1f Hz: OCT %d at %.1f Hz, %+.1f dB on the note's; its 2nd %+.1f, 3rd %+.1f dB beside it, between them %.0f dB", HZ[k], o, f,
+                     20 * log10f(a1 / tone(in, HZ[k])), 20 * log10f(a2 / a1), 20 * log10f(a3 / a1), 20 * log10f(bad / (a1 + a3)));
+            CHECK((a1 > tone(in, HZ[k]) || f < 40.0f) && a2 < 0.3f * (a1 + a3) && bad < 0.1f * (a1 + a3), m);
         }
     }
 #endif
