@@ -709,12 +709,12 @@ static void bp_line(int force)                           /* what the knob is on:
 }
 static const op_font *bp_fit(char l[2][16])   /* the largest letters both lines fit in */
 {
-    static const op_font *const F[3] = {&FT_BN, &FT_NM, &FT_MD};
+    static const op_font *const F[3] = {&FT_BN, &FT_BC, &FT_MD};
     for (int i = 0; i < 3; i++) {
         int ok = 1;
         for (int j = 0; j < 2; j++) {
             if (ft_width(F[i], l[j]) > BP_TW) ok = 0;
-            for (const char *c = l[j]; *c; c++) if (*c != ' ' && !ft_glyph(F[i], *c)) ok = 0;   /* (the largest has capitals only) */
+            for (const char *c = l[j]; *c; c++) if (*c != ' ' && !ft_glyph(F[i], *c)) ok = 0;   /* (the large ones have the pedal's own set of characters) */
         }
         if (ok) return F[i];
     }
@@ -732,7 +732,7 @@ static void bp_name(void)              /* v54: beside the number, in one line or
 {
     char s[16], l[2][16];
     int n = 0, at = -1, best = 99;
-    for (int i = 0; i < 14 && PRESET.name[i]; i++) if (n || PRESET.name[i] != ' ') s[n++] = PRESET.name[i];
+    for (int i = 0; i < 14 && PRESET.name[i]; i++) if (n || PRESET.name[i] != ' ') { const char c = PRESET.name[i]; s[n++] = c >= 'a' && c <= 'z' ? (char)(c - 32) : c; }
     while (n && s[n - 1] == ' ') n--;
     s[n] = 0;
     if (n > 6) for (int i = 1; i < n - 1; i++) if (s[i] == ' ') { const int m = i > n - i - 1 ? i : n - i - 1; if (m < best) { best = m; at = i; } }
@@ -740,7 +740,7 @@ static void bp_name(void)              /* v54: beside the number, in one line or
     const op_font *f = bp_fit(l);
     if (!f) { bp_cut(s, (n + 1) / 2, 0, l); f = bp_fit(l); }   /* (one long word) */
     if (!f) f = &FT_MD;
-    const uint32_t two = l[1][0] != 0, gap = f == &FT_BN ? 5u : 0u, hh = two ? 2u * f->h + gap : f->h, y = BP_TY + (hh < BP_TH ? (BP_TH - hh) / 2u : 0u);
+    const uint32_t two = l[1][0] != 0, gap = f == &FT_MD ? 0u : f == &FT_BC ? 8u : 5u, hh = two ? 2u * f->h + gap : f->h, y = BP_TY + (hh < BP_TH ? (BP_TH - hh) / 2u : 0u);
     lcd_rect(BP_TX, BP_TY - 2u, BP_TW, BP_TH + 6u, UI_BG);
     ft_box(BP_TX, y, BP_TW, l[0], f, UI_TXT, UI_BG, 0);
     if (two) ft_box(BP_TX, y + f->h + gap, BP_TW, l[1], f, UI_TXT, UI_BG, 0);
