@@ -862,6 +862,8 @@ static void app_main(void)
                 ui_dg.load = ld; ui_dg.peak = a_peak; ui_dg.cl[0] = a_cl[0]; ui_dg.cl[1] = a_cl[1];   /* (v42: the diagnostics page) */
                 ui_dg.cores = (uint8_t)(a_c1 ? (px_nam_dual(&g_eng) ? 2u : 1u) : 0u);
                 ui_dg.split = (uint8_t)(g_eng.nam_lp != 0); ui_dg.guard = (uint8_t)(a_c1 ? 93u : 85u);   /* (px_audio.h's dsp_load limits) */
+                ui_dg.c1why = a_c1 ? 0u : fm1_cpu1_gave_up; ui_dg.c1pc = fm1_cpu1_fault.pc; ui_dg.c1rets = fm1_cpu1_fault.rets; ui_dg.c1emu = fm1_cpu1_fault.emu;
+                if (ui_mode == M_DIAG) ui_dg.c1stk = fm1_cpu1_stack_used();
                 ui_dg.hz = a_hz; ui_dg.late = (uint8_t)late; ui_dg.bypass = a_bypass;
                 ui_load_text(c, ld, safe, a_bypass, late);
                 int kind = ui_load_kind(ld, safe, a_bypass, late, a_ld);   /* v40.3: LOADING a NAM model; v42: amber when high */

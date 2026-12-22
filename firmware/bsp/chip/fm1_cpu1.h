@@ -334,6 +334,16 @@ static int fm1_cpu1_fault_c(const uint32_t *f)
     /* CPU1 took it too and cleared DBG_MSG first. Once per CPU1 fault, so a genuine CPU0 exception with DBG_MSG
      * clear that lands in that window is resumed once; it faults again and is reported then */
     if (!cpu && !(dbg & FM1_DBG_C1)) {
+        /* OpenPocket Bass v51: nothing recorded against CPU0 (no DBG_MSG, no EMU_MSG of its own) while CPU1 runs: CPU1's
+         * fault then, seen here before CPU1 has written it down (both cores take the exception at once, and CPU1's
+         * handler has more to do first). It was taken for CPU0's own: a crash report with an innocent PC. Given 1 ms */
+        if (!dbg && !FM1_EMU_MSG && fm1_cpu1_on) {
+            const uint32_t t0 = fm1_ticks();
+            while (fm1_cpu1_fault.echoes >= fm1_cpu1_fault.count && fm1_ticks() - t0 < 1000u * FM1_TICKS_PER_US)
+                FM1_CPU1_SYNC();
+            if (fm1_cpu1_fault.echoes >= fm1_cpu1_fault.count && fm1_cpu1_fault.count < 4u)
+                goto second;                    /* (CPU1 wrote nothing: held all the same; CPU0 has nothing to report) */
+        }
         if (fm1_cpu1_fault.echoes >= fm1_cpu1_fault.count)
             goto own;
         fm1_cpu1_fault.echoes++;
@@ -341,11 +351,12 @@ static int fm1_cpu1_fault_c(const uint32_t *f)
     }
     if (!cpu && fm1_cpu1_fault.count >= 16u)
         goto own;                               /* a hold that did not take */
+second:
     if (!cpu)
         fm1_cpu1_stop();
     fm1_cpu1_fault.cpu = cpu;
     fm1_cpu1_fault.dbg = dbg;
-    fm1_cpu1_fault.emu = cpu ? FM1_C1_EMU_MSG : FM1_EMU_MSG;     /* the faulting core's EMU_MSG */
+    fm1_cpu1_fault.emu = cpu || !dbg ? FM1_C1_EMU_MSG : FM1_EMU_MSG;     /* the faulting core's EMU_MSG */
     fm1_cpu1_fault.pc = f[16];
     fm1_cpu1_fault.rets = f[25];
     fm1_cpu1_fault.count++;                     /* (before DBG_MSG clears: see the echo above) */
