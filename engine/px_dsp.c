@@ -1343,7 +1343,7 @@ int32_t *px_nam_scratch(void)
 /* model m into the network: factory weights straight from flash, a user slot through the ring memory (free until
  * pxn_load clears it). 0 = loaded. */
 unsigned char px_in_trim = 50;                          /* the INPUT trim (px_dsp.h) */
-short px_an[PX_AN_N] PX_LO(px_an);                      /* the EQ page's analyser (px_dsp.h) */
+short px_an[PX_AN_N];                                      /* the EQ page's analyser (px_dsp.h); in the RAM: the 24 KB below it are full */
 volatile unsigned px_an_w;
 volatile unsigned char px_an_on;
 static void an_put(const float *b, int n)               /* every other sample, after a short low-pass */
