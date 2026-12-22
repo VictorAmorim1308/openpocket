@@ -149,7 +149,7 @@ trained at 44.1 kHz and are not affected.
   go to `post4`. A turn takes 109 cycles against 159 for two of `post4`'s frames. `tests/test_post5.py` runs the
   assembly text itself through a model of its instructions against the C post, on the PC; the pedal checks it at
   start-up like the others and times it.
-- v40.5: `rdm6`, `rdm15` and `post5` run from the flash, the other routines from RAM as before. On this chip code in RAM
+- v40.5: `rdm6`, `rdm15` and `post5` run from the flash (v50: from RAM again, see firmware/build.sh), the other routines from RAM as before. On this chip code in RAM
   is fetched at about 1.5 cycles a word and code in the instruction cache at 1 cycle a word; these three are rows of
   6-byte instructions that work for 2 cycles each, so from RAM they waited for their own instructions. They are 6.6 KB
   and run all the time, so they stay in the cache. The network takes 6 % less time for it. The Bluetooth test image
