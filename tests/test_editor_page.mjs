@@ -517,7 +517,7 @@ const free = (kind, slot) => page.locator(`#${kind}list .cell.empty[data-slot="$
   await clearToasts();
   await page.click("#irtrialsave");
   ok(await toast(/GREEN 4X12 is in IR3/, 30000), "Save: written into IR3 under the name chosen");
-  ok((await srow("ir", 2).textContent()).includes("GREEN 4X12") && /^1\/20$/.test((await text("#ircap")).trim()), "IR3 GREEN 4X12");
+  ok((await srow("ir", 2).textContent()).includes("GREEN 4X12") && /^2\/20$/.test((await text("#ircap")).trim()), "IR3 GREEN 4X12 (a long one: two slots)");
   ok((await pedalState()).writesOk, "the flash was written only inside the preset store, the model slots and the IR slots");
 }
 

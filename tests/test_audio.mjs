@@ -93,7 +93,7 @@ const TOLERANCE = 0;
 const GAIN = Math.fround(0.15);
 check("every factory preset, on a tone and every loop: WebAssembly sounds as the native build", () => {
   const exe = join(TMP, "preset"), input = join(TMP, "in.wav"), output = join(TMP, "out.f32");
-  const cc = spawnSync(process.env.CC || "cc", ["-O2", "-fno-builtin", "-ffp-contract=off", "-Iengine", "tests/engine/preset.c", "engine/px_dsp.c", "firmware/px_math.c", "-lm", "-o", exe], { cwd: ROOT, stdio: "inherit" });
+  const cc = spawnSync(process.env.CC || "cc", ["-O2", "-fno-builtin", "-ffp-contract=off", "-DPX_SR=48000.0f", "-Iengine", "tests/engine/preset.c", "engine/px_dsp.c", "firmware/px_math.c", "-lm", "-o", exe], { cwd: ROOT, stdio: "inherit" });
   assert.equal(cc.status, 0);
   const signals = [{ name: "tone 220 Hz", wav: wavBytes(IN), gain: 1 }];
   for (const l of JSON.parse(read("assets/loops/manifest.json")).loops) signals.push({ name: l.file, wav: read(join("assets/loops", l.file)), gain: GAIN });

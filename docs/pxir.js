@@ -89,7 +89,7 @@ export function prepareIr(w) {
   if (sr !== IR_SR) notes.push(`resampled from ${sr / 1000} kHz`);
   if (longer) notes.push(`its first ${Math.round(IR_LEN / IR_SR * 1000)} ms kept (of ${ms} ms)`);
   if (w.channels > 1) notes.push("its left channel used");
-  return { h, note: notes.join(", ") };
+  return { h, ver: src.length * IR_SR / sr <= IR_SHORT ? 4 : 3, note: notes.join(", ") };   // (a short file needs one slot only)
 }
 
 // a user slot's bytes (firmware/px_irs.h ir_hdr_t + the int16 samples, little endian)

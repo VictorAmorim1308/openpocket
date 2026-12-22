@@ -45,7 +45,7 @@ const BANKS = {
     slots: () => app.irs,
     async prepare(buf, name) {
       const nm = irName(name), ir = prepareIr(parseWav(buf));
-      return { name: nm, bytes: packIr(nm, ir.h), detail: ir.note };
+      return { name: nm, bytes: packIr(nm, ir.h, ir.ver), detail: ir.note };
     },
     read: (f) => f.arrayBuffer(),
     upload: (slot, bytes, progress) => app.ed.irUpload(slot, bytes, progress),
