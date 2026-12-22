@@ -308,7 +308,7 @@ static void fm1_fault(const fm1_crash_t *c)
 #define PH_DIR  (*(volatile uint32_t *)0x501C8u)
 #define ENC_MASK 0x3u      /* PC0=A, PC1=B */
 #ifndef OP_VERSION_NUM                  /* a test channel build (firmware/build.sh, OP_CHANNEL) sets its own number and tag */
-#define OP_VERSION_NUM "50"
+#define OP_VERSION_NUM "51"
 #endif
 #ifndef OP_TAG
 #define OP_TAG " BASS"                     /* OpenPocket Bass: shown at boot after the version */
@@ -713,7 +713,8 @@ static void app_main(void)
     ft_box(0, 150, 240, "STARTING", &FT_SM, UI_TXT, UI_BG, 1);   /* v42: a plain word first, the numbers small below */
     {   /* the supplies as found (fm1_cstart) and why the chip last reset */
         char l[32]; l[0] = 0;
-        b_str(l, "PWR "); b_num(l, op_pwr.vdc0); b_str(l, " "); b_num(l, op_pwr.sys0); b_str(l, " (BOOT LEVELS)");
+        b_str(l, "PWR "); b_num(l, op_pwr.vdc0); b_str(l, ">"); b_num(l, op_pwr.vdc1); b_str(l, " "); b_num(l, op_pwr.sys0); b_str(l, ">"); b_num(l, op_pwr.sys1);
+        b_str(l, op_pwr.dcdc ? " DCDC ON" : " DCDC WAS ON");
         ft_box(0, 196, 240, l, &FT_SM, UI_DIM, UI_BG, 1);
         char h[9]; l[0] = 0;
         b_str(l, "RST "); rst_names(l, op_pwr.rst); b_str(l, " PINR "); hex8(h, op_pwr.pinr); b_str(l, h + 6);
@@ -1001,13 +1002,19 @@ void fm1_cstart(void)
     pinr0 = fm1_p33_read(0x94u);
     fm1_p33_write(0x94u, 0);
     fm1_wdt_arm(0x0D);
-    /* v33: the supplies stay as the boot loader leaves them (VDC14 3, SYSVDD 11, LDO), as up to v29. v30 set them as
-     * the stock firmware does (VDC14 7, SYSVDD 15, the 1.3 V supply on the DC-DC): it was not what fixed issue #1
-     * (the long-press reset was), and with it a Pocket X ran its DSP ~25 % slower (DOOM SLUDGE 61 % -> 77 %) and
-     * crackled. Only read, for the boot screen. */
+    /* v51: the supplies as the stock firmware sets them at its start (as v30 did; docs/AUDIO-SDK.md): VDC14 7 (1.60 V),
+     * SYSVDD 15 (1.38 V) with its strong drive, the 1.3 V supply on the DC-DC, VDDIO 0x74. v33 went back to the boot loader's
+     * (1.40 V, 1.26 V: a Pocket X was slower with v30), at which some units read RAM and flash wrong with both cores at full
+     * load (fm1_sys.h). A BlackBox on v49 and v50, the first Bass builds with a capture on both cores, crashed twice in
+     * the NAM routines on plain instructions (DBG 0, EMU 0), once run from the flash and once from RAM */
     vdc0 = fm1_vdc14();
     sys0 = fm1_sysvdd();
-    dcdc = 0;
+    fm1_vdc14_raise(7u);
+    fm1_p33_or(FM1_P3_ANA_CON6, 0x08u);         /* CON6 = 0x0F */
+    fm1_p33_or(FM1_P3_ANA_CON9, 0x10u);         /* SYSVDD_VOL_HD_SEL: the core supply's strong drive */
+    fm1_sysvdd_raise(15u);
+    dcdc = (uint32_t)fm1_power_stock();
+    fm1_p33_write(FM1_P3_ANA_CON5, 0x74u);      /* VDDIOM 4, VDDIOW 3, VDDIO drive 1: stock's final value */
     fm1_wdt_feed();
     if (guard.magic != 0x48575431u || guard.pending > 1u || guard.failed > 1u) {
         guard.magic = 0x48575431u; guard.failed = 0; guard.pending = 0;

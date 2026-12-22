@@ -59,10 +59,6 @@ FP="-mcpu=r3 -mfprev1"
 if [ -n "$OP_BLE" ]; then RATE="-DPX_SR=44100.0f -DPX_IR_LEN=2048"; else RATE="-DPX_SR=48000.0f -DPX_IR_LEN=4096"; fi
 DSPDEF="$RATE -DPX_OVERSAMPLE=4 -DPX_USER_EXTERN=1"   # (the user slots' readers are the firmware's: engine/px_dsp.c)
 DSPDEF="$DSPDEF -DPX_BASS=${OP_BASS:-1}"   # OpenPocket Bass: the bass factory presets and EQ -> AMP order (OP_BASS=0: the guitar ones)
-# v50: the NAM network's hot routines (rdm6, rdm15, post5) in the RAM code with the rest of the sound. From the flash they cost
-# a little less, but on a BlackBox with a capture on both cores one of their instructions came wrong (v49: a crash inside
-# rdm15, on a plain multiplication, after 20 s of playing): the two cores share the flash's instruction cache
-[ -z "$OP_BLE" ] && DSPDEF="$DSPDEF -DPXN_HOT_RAM=1"
 [ -n "$OP_BLE" ] && DSPDEF="$DSPDEF -DPXN_LEAN=1 -DPXN_HOT_RAM=1 -DPX_RUNS=0"   # v40.2: the test image's flash is full (engine/px_nam.c; v40.4: px_dsp.c PX_RUNS)
 INC="-I$HERE/inc -I$HERE/../engine"
 $CC $FP -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function $DSPDEF $BLEDEF -DOP_GUARD_STACK=$GUARD_STACK $INC \

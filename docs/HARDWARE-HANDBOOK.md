@@ -194,6 +194,8 @@ window (`SFCENC_CON`, `fm1_flash.h`, `ble_vm.h`), not through `0x02xxxxxx`.
   We copied that in v30. On a Pocket X the same engine then measured **77 % instead of 61 %** CPU, with crackles
   (v32), so v33 went back to the boot loader's levels (the link was not proven). Do not change the supplies without
   measuring the DSP load before and after.
+  **v51 (OpenPocket Bass) sets them again:** with a NAM capture on both cores a BlackBox at the boot loader's levels crashed on plain
+  instructions in the NAM routines, from the flash (v49) and from RAM (v50).
   **The Bluetooth work (branch `ble-v41`): with the radio on, the boot loader's levels are not enough**: the second core misread its jobs and was retired
   (`BYP` on every preset), and CPU0 read bad pointers (crashes; one a bus error at an address with bit 21 set, the
   misread pattern). Raising VDC14 and SYSVDD alone did not stop it: the radio now starts after the stock firmware's whole
