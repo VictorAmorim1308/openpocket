@@ -1081,17 +1081,18 @@ static void pg_knob(int k, uint32_t x, uint32_t y, uint32_t w, uint32_t d, uint1
     pk_key[k] = key;
     const uint16_t col = BLK_COL[ui_blk], cap = ed ? UI_ACC : 0x1082, fill = on ? col : UI_DIM;
     const uint16_t ink = ed ? BLK : sel ? UI_ACC : on ? WHT : UI_DIM, tc = sel ? UI_ACC : on ? WHT : UI_DIM;   /* on the cap; under it */
-    const uint32_t dx = x + (w - d) / 2u;
+    const uint32_t dx = x + (w - d) / 2u, ly = y;         /* v53: the name over the knob (the EQ: what it is of too), as on a pedal */
+    y += d < 56u ? 29u : 15u;
     char t[16], l[12];
     pg_value(k, t);
     ui_dial(dx, y, d, v, pg_mid((int)ui_blk, k), fill, ft_mix(BLK, bg, 8), cap, bg, ink);
     if (uk_of(k) >= 0) ui_rbox(dx, y, 7, 7, 3, UK_COL[uk_of(k)], bg);   /* (v52: the key that takes it) */
     if (d >= 72u) ft_box(dx + d / 2u - 18u, y + d / 2u - 11u, 36, t, ft_width(&FT_MD, t) <= 36u ? &FT_MD : &FT_SM, ink, cap, 1);
     else if (d >= 56u) ft_box(dx + d / 2u - 14u, y + d / 2u - 8u, 28, t, &FT_SM, ink, cap, 1);
-    ft_box(x, y + d, w, pg_name(k, l), &FT_SM, sel ? WHT : ft_mix(WHT, bg, 10), bg, 1);
+    ft_box(x, ly, w, pg_name(k, l), &FT_SM, sel ? WHT : ft_mix(WHT, bg, 10), bg, 1);
     if (d < 56u) {                                        /* the EQ: what the knob is of (80 HZ, FREQ...), then its value: the cap is too small */
-        ft_box(x, y + d + 14u, w, pg_sub(k, l), &FT_SM, ft_mix(sel ? WHT : col, bg, 11), bg, 1);
-        ft_box(x, y + d + 29u, w, t, &FT_SM, tc, bg, 1);
+        ft_box(x, ly + 14u, w, pg_sub(k, l), &FT_SM, ft_mix(sel ? WHT : col, bg, 11), bg, 1);
+        ft_box(x, y + d, w, t, &FT_SM, tc, bg, 1);
     }
 }
 /* GEB-7: a slider of the seven bands (k 7: LEVEL), as on a graphic equalizer pedal: drawn in one stream; the one the
@@ -1146,12 +1147,12 @@ static void pg_gr(uint32_t x, uint32_t y, uint16_t bg)
     n = n < 0 ? 0 : n > 10 ? 10 : n;
     const int was = pk_key[5] ? last : -1;
     if (was >= 0 && (n == was || ui_now - t0 < 40u)) return;
-    if (was < 0) ft_box(x, y + 58u, 78, "GR", &FT_SM, ft_mix(WHT, bg, 10), bg, 1);
+    if (was < 0) ft_box(x, y, 78, "GR", &FT_SM, ft_mix(WHT, bg, 10), bg, 1);
     if (was > n) n = was - 1;                              /* (it falls a lamp at a time) */
     for (int i = 0; i < 10; i++) {
         const int on = i < n, old = i < was;
         if (was >= 0 && on == old) continue;
-        ui_rbox(x + 25u, y + 1u + (uint32_t)i * 6u, 28, 4, 1, on ? (i < 3 ? GRN : i < 6 ? YEL : UI_ACC) : ft_mix(BLK, bg, 8), bg);
+        ui_rbox(x + 25u, y + 16u + (uint32_t)i * 6u, 28, 4, 1, on ? (i < 3 ? GRN : i < 6 ? YEL : UI_ACC) : ft_mix(BLK, bg, 8), bg);
     }
     pk_key[5] = 1; last = n; t0 = ui_now;
 }
