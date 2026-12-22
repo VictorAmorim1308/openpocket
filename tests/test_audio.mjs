@@ -157,7 +157,6 @@ for (const l of manifest.loops) {
     assert.ok(["dry", "amped"].includes(l.signal));
     assert.equal(l.sha256, sha256(bytes));
     assert.equal(rate, l.sample_rate);
-    assert.equal(rate, ENGINE_RATE);
     assert.equal(channels, 1);
     assert.ok(Math.abs(samples.length / rate - l.seconds) < 0.01);
     const p = peak(samples);

@@ -30,6 +30,7 @@ typedef struct {
 } nm_hdr_t;
 typedef char nm_hdr_check[sizeof(nm_hdr_t) == NM_HDR ? 1 : -1];
 
+#define NM_STAGE  (NM_BYTES > 8176u ? NM_BYTES : 8176u)   /* (the longest IR record: px_irs.h IR_BYTES) */
 #if OP_BLE_TEST   /* the Bluetooth test image: in the SRAM below the RAM (app.ld .bss_lo); what it holds is checked before use */
 #if OP_BT_AUDIO   /* the Bluetooth audio image: the low RAM is full, the pool's free end is not */
 static uint8_t nm_stage[NM_BYTES] __attribute__((aligned(4), section(".pool.tail.nm_stage")));
@@ -37,7 +38,7 @@ static uint8_t nm_stage[NM_BYTES] __attribute__((aligned(4), section(".pool.tail
 static uint8_t nm_stage[NM_BYTES] __attribute__((aligned(4), section(".bss.lo.nm_stage")));
 #endif
 #else
-static uint8_t nm_stage[NM_BYTES] __attribute__((aligned(4)));
+static uint8_t nm_stage[NM_STAGE] __attribute__((aligned(4)));
 #endif
 #ifdef OTA_SCRATCH   /* the update's staging (ota.c ota_stage): ota_session blocks the main loop, so no upload runs meanwhile */
 typedef char ota_scratch_check[sizeof nm_stage >= 0x400u + 512u ? 1 : -1];

@@ -15,7 +15,7 @@ const SIM = join(ROOT, "tools", "sim"), OUT = join(ROOT, "docs", "sim");
 mkdirSync(join(OUT, "loops"), { recursive: true });
 
 const cc = spawnSync(process.env.CC_WASM || "clang", ["--target=wasm32-wasi", "--sysroot=/usr", "-isystem", "/usr/include/wasm32-wasi",
-  "-O2", "-mexec-model=reactor", "-DEDSIM_WASM", "-DPX_BASS=1", "-Wall", "-Wno-unused-function",
+  "-O2", "-mexec-model=reactor", "-DEDSIM_WASM", "-DPX_BASS=1", "-DPX_SR=48000.0f", "-DPX_IR_LEN=4096", "-Wall", "-Wno-unused-function",
   "-o", join(OUT, "edsim.wasm"), "tests/edsim.c", "engine/px_dsp.c", "firmware/px_math.c", "-L/usr/lib/wasm32-wasi", "-lm"],
   { cwd: ROOT, stdio: "inherit" });
 if (cc.error || cc.status !== 0) { console.error("edsim.wasm did not build (clang, wasi-libc)"); process.exit(1); }

@@ -442,7 +442,7 @@ int main(void)
                     sd = sd * 1103515245u + 12345u;
                     blk[i] = env * (0.6f * sinf((float)ph) + 0.8f * sinf(2 * (float)ph + 0.3f) + 0.3f * sinf(3 * (float)ph)
                                     + 0.2f * sinf(4 * (float)ph)) + 0.002f * (((sd >> 8) & 65535) / 32768.0f - 1.0f);
-                    ph += 2.0 * 3.14159265358979 * HZ[k] / 44100.0;
+                    ph += 2.0 * 3.14159265358979 * HZ[k] / (double)PX_SR;
                 }
                 tn_capture(blk, 128);
             }

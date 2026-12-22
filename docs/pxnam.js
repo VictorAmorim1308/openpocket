@@ -51,8 +51,9 @@ export function parseNam(text, fileName = "") {
   const sr = m.sample_rate || j.sample_rate || 48000;
   const meta = m.metadata || j.metadata || {};
   const base = (meta.name || fileName.replace(/\.nam$/i, "") || "MODEL").toUpperCase().replace(/[^ -~]/g, "?");
-  const note = Math.round(sr) !== 44100 ? `made at ${Math.round(sr / 100) / 10} kHz: the pedal plays it at 44.1 kHz ` +
-    `(its tone sits ${(12 * Math.log2(sr / 44100)).toFixed(1)} semitones lower)` : "";
+  const st = 12 * Math.log2(sr / 48000);     // (the pedal runs at 48 kHz since v48, as nearly every capture)
+  const note = Math.round(sr) !== 48000 ? `made at ${Math.round(sr / 100) / 10} kHz: the pedal plays it at 48 kHz ` +
+    `(its tone sits ${Math.abs(st).toFixed(1)} semitones ${st > 0 ? "lower" : "higher"})` : "";
   return { name: base.slice(0, 11).trim(), weights, sampleRate: sr, note };
 }
 

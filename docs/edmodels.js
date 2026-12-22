@@ -41,7 +41,7 @@ const BANKS = {
   },
   ir: {
     title: "Cabinet IRs", sub: "WAV", input: "irfile", accept: (f) => /\.wav$/i.test(f.name), files: ".wav files",
-    lead: "Impulse responses for the CAB block. The pedal keeps the first 45 ms of the WAV file and evens out its level.",
+    lead: "Impulse responses for the CAB block. The pedal keeps the first 85 ms of the WAV file and evens out its level. A long one takes two slots; with no two free together, 42 ms are kept.",
     slots: () => app.irs,
     async prepare(buf, name) {
       const nm = irName(name), ir = prepareIr(parseWav(buf));
@@ -51,7 +51,7 @@ const BANKS = {
     upload: (slot, bytes, progress) => app.ed.irUpload(slot, bytes, progress),
     stage: (bytes, progress, only) => app.ed.irStage(bytes, progress, only),
     preview: (slot) => app.ed.irPreview(slot),
-    commit: (slot) => app.ed.irCommit(slot),
+    commit: (slot, bytes) => app.ed.irCommitFit(slot, bytes),
     rename: (slot, name) => app.ed.irRename(slot, name),
     erase: (slot) => app.ed.irErase(slot),
     async reload() { app.irs = await app.ed.irList(); await app.ed.irTexts(); },
@@ -91,7 +91,11 @@ async function leave(kind, slot) {
   await clear(kind, slot);
   if (e) await lib.put({ ...e, home: slot });
 }
-const freeSlot = (kind, taken = new Set()) => { const s = BANKS[kind].slots().find((x) => !x.used && !taken.has(x.slot)); return s ? s.slot : -1; };
+const freeSlot = (kind, taken = new Set()) => {
+  const l = BANKS[kind].slots(), free = (x) => x && !x.used && !taken.has(x.slot);
+  const s = (kind === "ir" && l.find((x) => free(x) && free(l[x.slot + 1]))) || l.find(free);   // (an IR: two free together, for a long one)
+  return s ? s.slot : -1;
+};
 const usedBy = (kind) => (app.refs[kind] ? usage(app.bank, app.refs[kind]) : new Map());
 // the presets using each slot, once every preset has been read: null (with the reason shown) when one cannot be read
 async function knownUse(kind) {
@@ -141,7 +145,7 @@ async function replaceWith(kind, e) {
   if (!use) return;
   const to = await pickDialog({
     title: `Put ${e.name} in which slot?`, intro: `Every slot is taken: ${e.name} takes the place of the ${K.thing} you choose.`, searchable: false,
-    items: BANKS[kind].slots().map((s) => ({ value: s.slot, n: tag(kind, s.slot), name: s.used ? s.name : "Empty", tag: use.get(s.slot) ? plural(use.get(s.slot).length, "preset") : "" })),
+    items: BANKS[kind].slots().filter((s) => !s.cont).map((s) => ({ value: s.slot, n: tag(kind, s.slot), name: s.used ? s.name : "Empty", tag: use.get(s.slot) ? plural(use.get(s.slot).length, "preset") : "" })),
     consequence: (it) => {
       const u = use.get(it.value) || [];
       return { text: u.length ? `${plural(u.length, "preset")} (${presetNames(u)}) will play ${e.name} instead.` : "No saved preset uses this slot.", confirm: `Replace ${it.n}`, danger: true };
@@ -190,7 +194,7 @@ async function moveSlot(kind, s) {
   const to = await pickDialog({
     title: `Move ${s.name} to…`, intro: "Presets that use it follow it to its new slot.", searchable: false,
     items: slots.map((x) => ({ value: x.slot, n: tag(kind, x.slot), name: x.used ? x.name : "Empty", tag: x.used ? "changes places" : "",
-      disabled: x.slot === s.slot || (x.used && !held.has(x.slot)), why: x.slot === s.slot ? "It is here now." : "Not in this browser's library: it cannot change places." })),
+      disabled: x.slot === s.slot || !!x.cont || (x.used && !held.has(x.slot)), why: x.slot === s.slot ? "It is here now." : x.cont ? "The long IR before it takes this slot too." : "Not in this browser's library: it cannot change places." })),
     consequence: (it) => {
       const n = (use.get(s.slot) || []).length + (slots[it.value].used ? (use.get(it.value) || []).length : 0);
       return { text: `${slots[it.value].used ? `${s.name} and ${slots[it.value].name} change places.` : `${s.name} goes to ${it.n}.`} ${n ? `${plural(n, "preset")} ${n === 1 ? "is" : "are"} updated to follow.` : "No saved preset is affected."}`, confirm: `Move to ${it.n}` };
@@ -307,7 +311,7 @@ async function saveTrial(kind) {
     let bytes = trial.made.bytes;
     if (nm !== trial.made.name) { bytes = renamePacked(bytes, nm); await B.stage(bytes, () => { }, [0]); }   // (the header only)
     progress(0.3);
-    const rc = await B.commit(slot);
+    const rc = await B.commit(slot, bytes);
     if (rc) throw new Error(rc === 2 ? "the pedal could not write its memory" : `the pedal refused the ${K.thing}`);
     const e = trial.made.id ? await lib.put({ ...(await lib.get(trial.made.id)), name: nm, bytes })
       : await lib.add({ kind, name: nm, bytes, detail: trial.made.detail, source: trial.made.source || { from: "file", file: trial.file } });
@@ -341,7 +345,7 @@ function trialPanel(kind) {
     oninput: () => { trial.name = name.value; count.textContent = `${cleanSlotName(name.value).length}/${max}`; } });
   const count = h("span", { class: "trial-count", text: `${cleanSlotName(trial.name).length}/${max}` });
   const sel = h("select", { id: `${kind}trialslot`, "aria-label": "Save into", onchange: () => trialSlot(kind, +sel.value) },
-    slots.map((s) => h("option", { value: s.slot, text: `${tag(kind, s.slot)}  ${s.used ? `${s.name} (replace)` : "empty"}` })));
+    slots.filter((s) => !s.cont).map((s) => h("option", { value: s.slot, text: `${tag(kind, s.slot)}  ${s.used ? `${s.name} (replace)` : "empty"}` })));
   sel.value = String(trial.slot);
   return h("div", { class: `trial${trial.live ? " live" : ""}`, id: `${kind}trial` },
     h("div", { class: "trial-h" },
@@ -373,6 +377,7 @@ function usageChip(kind, slot, use) {
 const help = { nam: false, ir: false };
 function slotCell(kind, s, use, e) {
   const u = use.get(s.slot) || [];
+  if (s.cont) return h("div", { class: "cell full cont", "data-slot": s.slot, title: "The long IR before it takes this slot too" }, h("span", { class: "n", text: tag(kind, s.slot) }), h("span", { class: "nm dim", text: s.name }));
   if (!s.used) return h("button", { type: "button", class: `cell empty${u.length ? " need" : ""}`, "data-slot": s.slot,
     title: u.length ? `${plural(u.length, "preset")} (${presetNames(u)}) wait for this slot. Load a file into ${tag(kind, s.slot)}.` : `Load a file into ${tag(kind, s.slot)}`,
     "aria-label": `Load a file into ${tag(kind, s.slot)}`, onclick: () => pickTrial(kind, s.slot) },

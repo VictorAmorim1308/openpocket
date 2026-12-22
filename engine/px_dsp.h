@@ -71,7 +71,11 @@ enum { PX_CAB_112JN, PX_CAB_212BLUE, PX_CAB_412GB, PX_CAB_412T75, PX_CAB_412V30,
 #define PX_IR_N   20                     /* OpenPocket Bass: 20 (was 8; firmware/px_irs.h ir_addr) */
 /* OpenPocket Bass: 2048 (46 ms: the cabinet's low end in full; was 1024, 23 ms). The slots keep PX_IR_TAPS of them (a
  * 4 KiB flash sector minus the header and the update loader's record gap); the rest are zeros. */
+/* v48: the normal build plays 4096 at 48 kHz (85 ms); 2048 where the memory is not there (the Bluetooth images) and in the
+ * tests' builds */
+#ifndef PX_IR_LEN
 #define PX_IR_LEN 2048
+#endif
 #define PX_IR_TAPS 2000
 enum { PX_SYN_ORGAN, PX_SYN_CHURCH, PX_SYN_STRINGS, PX_SYN_CHOIR, PX_SYN_MONO, PX_SYN_PWM, PX_SYN_BASS,
        PX_SYN_12STR, PX_SYN_ACOUSTIC, PX_SYN_SITAR, PX_SYN_BARI, PX_SYN_COUNT };
@@ -160,7 +164,8 @@ int         px_nam_name(int model, char *buf12);         /* 1 = the model exists
 int         px_nam_user(int slot, char *name12, float *level_db, float *w);
 void        px_preset_factory(px_preset_t *p, int idx);
 /* v38: the IR slots, provided by the firmware (px_dsp.c has a weak, empty stand-in): 1 = the slot holds an IR; its name
- * (11 chars max); h (PX_IR_LEN floats at 44.1 kHz) only if h != 0 */
+ * (11 chars max); h (PX_IR_LEN floats at PX_SR; as many again after them are
+ * free for the reader's use) only if h != 0 */
 int         px_ir_user(int slot, char *name12, float *h);
 int         px_ir_slot(int v);                          /* the IR knob (0..100) -> slot 0..PX_IR_N-1 */
 int         px_ir_knob(int slot);

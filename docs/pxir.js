@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // OpenPocket — cabinet impulse responses for the pedal (v38): read a WAV file (PCM 16 / 24 / 32-bit or float, any rate,
-// mono or stereo), bring it to 44.1 kHz, keep the first 2000 samples (45 ms; OpenPocket Bass, was 1024) from its onset with a short fade at the end,
-// and pack it for a user slot (firmware/px_irs.h: a 64-byte header, then 2000 16-bit samples, version 2). The pedal sets the
+// mono or stereo), bring it to 48 kHz, keep its first 4056 samples (85 ms) from its onset with a short fade at the end, and pack
+// it for a user slot (firmware/px_irs.h: a 64-byte header, then the 16-bit samples). Three records: long (version 3: 4056
+// samples at 48 kHz, two slots' room), short (version 4: 2000 at 48 kHz, 42 ms), and for a firmware before v48 version 2
+// (2000 at 44.1 kHz). irFit makes the one that the pedal and the slot take out of the one kept in the library. The pedal sets the
 // level itself (every IR at the same loudness as the modelled cabinets).
 
 import { crc16 } from "./pxnam.js";
 
-export const IR_LEN = 2000;          // firmware: PX_IR_TAPS (engine/px_dsp.h)
-export const IR_SR = 44100;
-export const IR_BYTES = 64 + IR_LEN * 2;
+export const IR_LEN = 4056, IR_SHORT = 2000;          // firmware: IR_TAPS_LONG (px_irs.h), PX_IR_TAPS (engine/px_dsp.h)
+export const IR_SR = 48000;
+const VERS = { 2: [2000, 44100], 3: [IR_LEN, 48000], 4: [IR_SHORT, 48000] };
 export const IR_CHUNK = 112;          // bytes per IR_WRITE (firmware/px_irs.h IR_CHUNK)
 
 // a WAV file (ArrayBuffer) -> { sampleRate, channels, bits, x: Float32Array (the first channel) } or throws
@@ -45,11 +47,11 @@ export function parseWav(buf) {
   return { sampleRate: sr, channels: ch, bits, x };
 }
 
-// x at rate sr -> the first `count` samples at 44.1 kHz (windowed sinc, 24 zero crossings a side, a low-pass at the lower
+// x at rate sr -> the first `count` samples at rate `to` (windowed sinc, 24 zero crossings a side, a low-pass at the lower
 // Nyquist when the rate goes down)
-export function resample(x, sr, count = IR_LEN) {
-  if (sr === IR_SR) return Float32Array.from({ length: count }, (_, i) => (i < x.length ? x[i] : 0));
-  const r = IR_SR / sr, fc = Math.min(1, r), Z = 24, out = new Float32Array(count);
+export function resample(x, sr, count = IR_LEN, to = IR_SR) {
+  if (sr === to) return Float32Array.from({ length: count }, (_, i) => (i < x.length ? x[i] : 0));
+  const r = to / sr, fc = Math.min(1, r), Z = 24, out = new Float32Array(count);
   const bessel0 = (t) => { let s = 1, d = 1; for (let k = 1; k < 30; k++) { d *= (t / (2 * k)) ** 2; s += d; } return s; };
   const beta = 8.6, kn = bessel0(beta);
   for (let i = 0; i < count; i++) {
@@ -68,7 +70,7 @@ export function resample(x, sr, count = IR_LEN) {
   return out;
 }
 
-// a parsed WAV -> { h: Float32Array(IR_LEN) at 44.1 kHz, note }: from its onset (a pre-delay of silence dropped), faded out
+// a parsed WAV -> { h: Float32Array(IR_LEN) at 48 kHz, note }: from its onset (a pre-delay of silence dropped), faded out
 // over its last 64 samples when the response is longer
 export function prepareIr(w) {
   const { x, sampleRate: sr } = w;
@@ -90,21 +92,33 @@ export function prepareIr(w) {
   return { h, note: notes.join(", ") };
 }
 
-// a user slot's bytes (firmware/px_irs.h ir_hdr_t + IR_LEN int16, little endian)
-export function packIr(name, h) {
-  const out = new Uint8Array(IR_BYTES), v = new DataView(out.buffer);
+// a user slot's bytes (firmware/px_irs.h ir_hdr_t + the int16 samples, little endian)
+export function packIr(name, h, ver = 3) {
+  const len = VERS[ver][0], out = new Uint8Array(64 + 2 * len), v = new DataView(out.buffer);
   let peak = 0;
-  for (const s of h) peak = Math.max(peak, Math.abs(s));
+  for (let i = 0; i < len; i++) peak = Math.max(peak, Math.abs(h[i]));
   const scale = peak > 0 ? peak : 1;
-  for (let i = 0; i < IR_LEN; i++) v.setInt16(64 + 2 * i, Math.max(-32767, Math.min(32767, Math.round(h[i] / scale * 32767))), true);
+  for (let i = 0; i < len; i++) v.setInt16(64 + 2 * i, Math.max(-32767, Math.min(32767, Math.round(h[i] / scale * 32767))), true);
   v.setUint32(0, 0x5249504F, true);           // "OPIR"
-  v.setUint16(4, 2, true);
-  v.setUint16(6, IR_LEN, true);
+  v.setUint16(4, ver, true);
+  v.setUint16(6, len, true);
   const nm = name.toUpperCase().replace(/[^ -~]/g, "?").slice(0, 11);
   for (let i = 0; i < nm.length; i++) out[8 + i] = nm.charCodeAt(i);
   v.setFloat32(20, scale, true);
   v.setUint16(24, crc16(out.subarray(64)), true);
   return out;
+}
+export const irLong = (bytes) => bytes[4] === 3;
+// a record as this pedal and slot take it: caps { r48, long } (pxedit.js irCaps), room: the slot after it is free
+export function irFit(bytes, caps, room) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset), ver = v.getUint16(4, true), n = v.getUint16(6, true);
+  const to = !caps.r48 ? 2 : ver === 3 && !(caps.long && room) ? 4 : ver;
+  if (to === ver || !VERS[ver]) return bytes;
+  const [len, sr] = VERS[to], from = VERS[ver][1], k = v.getFloat32(20, true) / 32767;
+  const h = resample(Float32Array.from({ length: n }, (_, i) => v.getInt16(64 + 2 * i, true) * k), from, len, sr);
+  if (n * sr / from > len) for (let i = 0; i < 64; i++) h[len - 64 + i] *= 0.5 + 0.5 * Math.cos(Math.PI * (i + 1) / 64);
+  let name = ""; for (let i = 8; i < 20 && bytes[i]; i++) name += String.fromCharCode(bytes[i]);
+  return packIr(name, h, to);
 }
 
 // a file name -> the slot's name (11 characters, the pedal's font)

@@ -223,6 +223,7 @@ static void draw_status(int force)
 static struct {                        /* the main loop's last DSP figures, for the diagnostics page */
     uint32_t load, peak, cl[2];        /* the load (the peak while bypassed), the peak since the preset, each core's (layer split) */
     uint8_t cores, split, guard, late, bypass;   /* cores: 0 C0, 1 C1, 2 both ("2C"); guard: the safety bypass's limit, % */
+    uint32_t hz;                       /* v48: the audio rate found at the start */
 } ui_dg = {.guard = 85};
 static void ui_load_text(char *c, uint32_t l, int safe, int bypass, int late)
 {
@@ -862,8 +863,8 @@ static void graph_draw(int b, const float *hz, int n, int sel, int ed, float alo
 #define SP_MS 60u
 static float sp_level(float hz)        /* dB, 0: a sine at full scale */
 {
-    const float w = 6.2831853f * hz / 22050.0f, k = 2.0f * cosf(w);
-    int m = (int)(8.0f * 22050.0f / hz), seg;
+    const float w = 6.2831853f * hz / (PX_SR * 0.5f), k = 2.0f * cosf(w);
+    int m = (int)(8.0f * (PX_SR * 0.5f) / hz), seg;
     if (m > (int)PX_AN_N) m = (int)PX_AN_N;
     seg = (int)PX_AN_N / m; if (seg > 4) seg = 4;
     const float hw = 6.2831853f / (float)m, hk = 2.0f * cosf(hw);
@@ -1758,7 +1759,7 @@ static void diag_dsp(void)             /* page 1: the load against the guard, ea
     uint16_t c = dg_col(ui_dg.load, bad);
     char b[32];
     uint32_t h = 2166136261u;
-    h = dg_mix(h, ui_dg.load); h = dg_mix(h, ui_dg.peak); h = dg_mix(h, ui_dg.cores); h = dg_mix(h, ui_dg.guard); h = dg_mix(h, (uint32_t)bad);
+    h = dg_mix(h, ui_dg.load); h = dg_mix(h, ui_dg.peak); h = dg_mix(h, ui_dg.cores); h = dg_mix(h, ui_dg.guard); h = dg_mix(h, (uint32_t)bad); h = dg_mix(h, ui_dg.hz);
     if (dg_changed(0, h)) {
         dg_pct(b, "DSP ", ui_dg.load);
         ft_box(DG_X, 34, 120, b, &FT_MD, c, UI_BG, 0);
@@ -1766,7 +1767,8 @@ static void diag_dsp(void)             /* page 1: the load against the guard, ea
         ft_box(128, 38, 104, b, &FT_SM, UI_TXT, UI_BG, 2);
         dg_bar(10, 60, 220, 6, ui_dg.load, 100, c, ui_dg.guard);
         b[0] = 0; b_str(b, "CORES "); b_str(b, CORES[ui_dg.cores < 3u ? ui_dg.cores : 0u]);
-        ft_box(DG_X, 70, 80, b, &FT_SM, UI_TXT, UI_BG, 0);
+        if (ui_dg.hz) { b_str(b, "  "); b_num(b, (ui_dg.hz + 500u) / 1000u); b_str(b, "K"); }
+        ft_box(DG_X, 70, 120, b, &FT_SM, UI_TXT, UI_BG, 0);
         dg_pct(b, "GUARD ", ui_dg.guard);
         ft_box(152, 70, 80, b, &FT_SM, UI_DIM, UI_BG, 2);
     }

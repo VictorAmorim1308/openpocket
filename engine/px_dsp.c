@@ -1492,13 +1492,13 @@ static void amp_tone_design(const px_preset_t *p, float sr, px_bq *t)
  * type's), and one filter's level in dB at hz, from cos w alone */
 int px_tone_bq(int b, const px_preset_t *p, px_bq *out)
 {
-    if (b == PX_B_AMP) { amp_tone_design(p, 44100.0f, out); return 3; }
-    if (b == PX_B_EQ) return eq_design(p, 44100.0f, out);
+    if (b == PX_B_AMP) { amp_tone_design(p, PX_SR, out); return 3; }
+    if (b == PX_B_EQ) return eq_design(p, PX_SR, out);
     return 0;
 }
 float px_bq_db(const px_bq *f, float hz)               /* (the phi = sin^2(w/2) form: exact near DC, where cos w is ~1) */
 {
-    const float sw = sinf(PI_F * hz / 44100.0f), ph = sw * sw;   /* (float only: the pedal has no double maths) */
+    const float sw = sinf(PI_F * hz / PX_SR), ph = sw * sw;   /* (float only: the pedal has no double maths) */
     const float b0 = f->b0, b1 = f->b1, b2 = f->b2, a1 = f->a1, a2 = f->a2, sb = b0 + b1 + b2, sa = 1.0f + a1 + a2;
     const float num = sb * sb - 4.0f * (b0 * b1 + 4.0f * b0 * b2 + b1 * b2) * ph + 16.0f * b0 * b2 * ph * ph;
     const float den = sa * sa - 4.0f * (a1 + 4.0f * a2 + a1 * a2) * ph + 16.0f * a2 * ph * ph;
@@ -1707,14 +1707,21 @@ static void cab_make(float sr, const px_preset_t *p, cab_set *o)
  * (real FFT of 128: the partition, then 64 zeros); every block the last two blocks of input are transformed (overlap-
  * save), the spectra of the last IR_P input blocks are multiplied with the partitions' and summed, and the last 64
  * samples of the inverse transform are the output: no latency. A block: 2 FFTs of 128 and IR_P x 65 complex multiply-adds
- * (about 420 instructions a sample on the pedal at 16 partitions; OpenPocket Bass: 32, about 650).
+ * (about 420 instructions a sample on the pedal at 16 partitions; OpenPocket Bass: 32, about 650; 64 since v48).
  * One IR at a time: its memory is here (like the NAM network's), 33 KB at 2048 taps. */
 #define IR_B 64
 #define IR_F 128
 #define IR_P (PX_IR_LEN / IR_B)
 typedef char ir_scratch_check[PX_IR_LEN <= (IR_P / 2) * IR_F ? 1 : -1];   /* the IR and ir_load_h's scratch both fit in ir_X */
-static float ir_H[IR_P][IR_F];                         /* the partitions' spectra (packed: [0] DC, [1] Nyquist, re/im) */
-static float ir_X[IR_P][IR_F] PX_LO(ir_X);                       /* the last IR_P input blocks' spectra (a ring, newest at ir_pos) */
+#if PX_IR_LEN > 2048                                   /* 32 KB each: the pool's free end (the 96 KB RAM and the 24 KB below it are full) */
+#define IR_MEM_H PX_POOL_TAIL(ir_H)
+#define IR_MEM_X PX_POOL_TAIL(ir_X)
+#else
+#define IR_MEM_H
+#define IR_MEM_X PX_LO(ir_X)
+#endif
+static float ir_H[IR_P][IR_F] IR_MEM_H;                         /* the partitions' spectra (packed: [0] DC, [1] Nyquist, re/im) */
+static float ir_X[IR_P][IR_F] IR_MEM_X;                       /* the last IR_P input blocks' spectra (a ring, newest at ir_pos) */
 static float ir_in[IR_F], ir_Y[IR_F];                  /* the last two input blocks; the sum of the products */
 static int ir_pos, ir_ok;
 static float fft_w[64];                                /* e^(2 pi i m / 64), m = 0..31: cos, sin */
@@ -2423,12 +2430,12 @@ void px_preset_fix(px_preset_t *p)
     if (!px_type_shown(PX_B_EQ, p->type[PX_B_EQ])) {   /* 5 BAND, GRAPHIC 5: the GEB-7's bands fitted to their curve */
         px_bq o[10], f[10];
         float want[PX_G7_N - 1], v[PX_G7_N - 1];
-        const int no = eq_design(p, 44100.0f, o);
+        const int no = eq_design(p, PX_SR, o);
         for (int k = 0; k < PX_G7_N - 1; k++) { want[k] = 0.0f; for (int i = 0; i < no; i++) want[k] += px_bq_db(&o[i], px_g7_hz[k]); v[k] = 0.0f; }
         p->type[PX_B_EQ] = PX_EQ_G7;
         p->p[PX_B_REVERB][1] = 0; px_g7_init(p);
         for (int it = 0; it < 12; it++) {
-            const int n = eq_design(p, 44100.0f, f);
+            const int n = eq_design(p, PX_SR, f);
             for (int k = 0; k < PX_G7_N - 1; k++) {
                 float is = 0.0f;
                 for (int i = 0; i < n; i++) is += px_bq_db(&f[i], px_g7_hz[k]);

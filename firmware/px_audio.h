@@ -74,7 +74,8 @@ int gpio_set_pull_down(uint32_t g, int on)   { jl_rmw(g, 0x14, on); return 0; }
 
 /* ===================== engine + interrupt-time processing ===================== */
 #define A_FR     128u                                  /* frames per I2S block */
-#define A_BUDGET (A_FR * 1000000u / 44100u * FM1_TICKS_PER_US)   /* ticks available per block (~2.9 ms) */
+#define A_SR     ((uint32_t)PX_SR)                      /* v48: 48000 (the Bluetooth images: 44100) */
+#define A_BUDGET (A_FR * 1000000u / A_SR * FM1_TICKS_PER_US)   /* ticks available per block (2.67 ms at 48 kHz) */
 #define G_AMP_EN 9u                                    /* PA9: SGM8905 amp enable */
 
 static px_engine g_eng __attribute__((section(".pool"), aligned(8)));   /* ~250 KB: "POOL" RAM region */
@@ -128,6 +129,7 @@ static uint32_t a_uat;
 static void px_ua_block(int32_t *d, uint32_t n);
 static volatile uint32_t a_nan_count;
 static int a_running;
+static uint32_t a_hz = A_SR;                           /* v48: the I2S rate as found at the start (the diagnostics) */
 
 /* DSP work for one block: a_in -> a_res (gain, clipping) + load measurement. Runs on the 2nd core (CPU1)
  * when available, otherwise on CPU0 in the interrupt. */
@@ -515,14 +517,14 @@ static void tn_capture(const float *x, uint32_t n)
     }
     tn_w = w;
 }
-#define TN_SR 5512.5f
-#define TN_W 420u                                     /* two periods of the lowest note */
-#define TN_TMAX 200u                                  /* 27.6 Hz */
+#define TN_SR (PX_SR * 0.125f)                         /* 6000 Hz (5512.5 at 44.1 kHz) */
+#define TN_W 440u                                     /* two periods of the lowest note */
+#define TN_TMAX 220u                                  /* 27.3 Hz (25.1 at 44.1 kHz) */
 static float tn_lin[TN_W + TN_TMAX] TN_MEM;   /* the newest W + TMAX samples in order: all the difference function reads */
 static float tn_d[TN_TMAX + 2u] TN_MEM;
 static float tuner_estimate(void)      /* frequency in Hz, or 0 (silence / unclear). YIN algorithm. */
 {
-    const uint32_t W = TN_W, TMIN = 10u, TMAX = TN_TMAX;  /* 27.6 Hz .. 551 Hz at 5512.5 Hz */
+    const uint32_t W = TN_W, TMIN = 10u, TMAX = TN_TMAX;  /* 27.3 Hz .. 600 Hz at 6000 Hz */
     uint32_t w = tn_w;
     float e = 0.0f;
     if (!TN_READY) return 0.0f;
@@ -584,7 +586,7 @@ static void a_testsig(void)
     static uint32_t n, k;
     for (uint32_t i = 0; i < A_FR; i++, n++) {
         if (n >= 17640u) { n = 0; k = (k + 1u) & 7u; env = 0.25f; }   /* a pluck every 0.4 s */
-        const float f = HZ[k] / 44100.0f;
+        const float f = HZ[k] / PX_SR;
         ph[0] += f; if (ph[0] >= 1.0f) ph[0] -= 1.0f;
         ph[1] += f * 1.4983f; if (ph[1] >= 1.0f) ph[1] -= 1.0f;
         a_in[i] = env * ((2.0f * ph[0] - 1.0f) + 0.6f * (2.0f * ph[1] - 1.0f));
@@ -741,7 +743,7 @@ static void audio_reset(void)                          /* after a NaN: engine re
     ui_to_px(&pp);
     if (a_running) fm1_irq_mask(FM1_IRQ_ALNK0);
     a_collect();
-    px_engine_init(&g_eng, 44100.0f);
+    px_engine_init(&g_eng, PX_SR);
 #if DSP_CPU1
     px_wet_mode(&g_eng, a_c1 && OP_WET_LANES, A_WLAG);   /* (the init cleared it) */
 #endif
@@ -902,12 +904,12 @@ static struct iis_platform_data a_pd;
 static void audio_start(void)
 {
 #if BENCH_AT_BOOT
-    px_engine_init(&g_eng, 44100.0f);
+    px_engine_init(&g_eng, PX_SR);
     audio_bench();                                     /* benchmark screen (diagnostic): off by default */
     px_nam_check(b_ticks);                             /* (the bench used the NAM memory) */
 #endif
     op_stage(ST_ENG_INIT, "ENGINE INIT...");
-    px_engine_init(&g_eng, 44100.0f);
+    px_engine_init(&g_eng, PX_SR);
     px_clock = b_ticks;                                /* v38: each block's time (the tuner page shows it) */
     op_stage(ST_ENG_SET, "ENGINE SET...");
 #if DSP_CPU1
@@ -927,12 +929,24 @@ static void audio_start(void)
     iis_set_enc_data_handler(0, a_enc, 0);
     iis_set_dec_data_handler(0, a_dec, 0);
     iis_open(&a_pd, 0);
-    iis_set_sample_rate(44100, 0);
+    iis_set_sample_rate((int)A_SR, 0);
     iis_channel_on((uint8_t)(a_pd.channel_in | a_pd.channel_out), 0);
     fm1_irq_attach(FM1_IRQ_ALNK0, isr_alnk0, 3);
     a_running = 1;
     fm1_irq_enable_all();
     fm1_delay_ms(30);
+    if (A_SR != 44100u) {                              /* v48: the 48 kHz clock runs? (else: 44.1, as up to v47: the sound a little */
+        const uint32_t b0 = a_blocks, t0 = fm1_ticks();   /* darker, never a silent pedal) */
+        fm1_delay_ms(80);
+        const uint32_t n = a_blocks - b0, us = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
+        if (n < 10u) {
+            fm1_irq_mask(FM1_IRQ_ALNK0);
+            iis_set_sample_rate(44100, 0);
+            fm1_irq_unmask(FM1_IRQ_ALNK0);
+            fm1_delay_ms(30);
+            a_hz = 44100u;
+        } else a_hz = n * A_FR * 1000u / (us / 1000u);   /* (measured: within a block, 1.5 %) */
+    }
     gpio_direction_output(G_AMP_EN, 1);                /* amp ON (after I2S: no "pop") */
 }
 

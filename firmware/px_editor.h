@@ -290,6 +290,8 @@ static void ed_handle(const uint8_t *a, uint32_t n)   /* a: the args, after the 
         char nm[12];
         ed_b(PX_IR_N);
         for (k = 0; k < PX_IR_N; k++) { rc = px_ir_name((int)k, nm); ed_b(rc ? 1u : 0u); ed_str(nm, 11); }
+        ed_b(IR_BYTES > 8000u ? 3u : 1u);              /* v48: bit 0: IRs at 48 kHz, bit 1: long ones (an older editor stops before this) */
+        for (k = 0; k < PX_IR_N; k++) ed_b(ir_cache[k].cont ? 3u : ir_cache[k].lng ? 2u : ir_cache[k].ok);   /* 3: the end of the long one before it */
         break;
     }
     case ED_IR_WRITE:                                  /* piece (2 bytes, 7 bits each), then 128 packed bytes */

@@ -139,7 +139,7 @@ const EXACT = {
   "USB MIDI port": "Porta USB MIDI", "Editor protocol": "Protocolo do editor", "Controllers": "Controladores",
   "None. Plug a MIDI controller into this computer and it shows up here.": "Nenhum. Conecte um controlador MIDI neste computador e ele aparece aqui.",
   "USB audio": "Áudio USB",
-  "With USB audio on, the pedal is also a USB sound card, with no driver to install (stereo, 16 bit, 44.1 kHz). The computer records the pedal's sound, and what the computer plays comes out of the pedal's output.": "Com o áudio USB ligado, a pedaleira também é uma placa de som USB, sem driver (estéreo, 16 bits, 44,1 kHz). O computador grava o som da pedaleira, e o que o computador toca sai na saída da pedaleira.",
+  "With USB audio on, the pedal is also a USB sound card, with no driver to install (stereo, 16 bit, 48 kHz). The computer records the pedal's sound, and what the computer plays comes out of the pedal's output.": "Com o áudio USB ligado, a pedaleira também é uma placa de som USB, sem driver (estéreo, 16 bits, 48 kHz). O computador grava o som da pedaleira, e o que o computador toca sai na saída da pedaleira.",
   "The pedal's own MIDI settings are on the pedal:": "Os ajustes MIDI da pedaleira ficam na pedaleira:", "hold FX for 0.8 s": "segure FX por 0,8 s",
   "for CHANNEL (OMNI or 1 to 16), SEND and CLOCK > DELAY. The editor cannot read or change them.": "para CHANNEL (OMNI ou 1 a 16), SEND e CLOCK > DELAY. O editor não lê nem muda esses ajustes.",
   "The MIDI reference": "A referência MIDI", "Waiting for a control. Click again to stop.": "Esperando um controle. Clique de novo para parar.",
@@ -161,7 +161,8 @@ const EXACT = {
   "Saved on this computer, not on the pedal": "Guardados neste computador, fora da pedaleira",
   "This pedal's firmware cannot play a file before it is saved.": "O firmware desta pedaleira não toca um arquivo antes de gravar.",
   "Captures for the AMP block. The pedal plays NAM A2 files only: on TONE3000, pick the A2 version.": "Capturas para o bloco AMP. A pedaleira só toca arquivos NAM A2: no TONE3000, escolha a versão A2.",
-  "Impulse responses for the CAB block. The pedal keeps the first 45 ms of the WAV file and evens out its level.": "IRs para o bloco CAB. A pedaleira guarda os primeiros 45 ms do WAV e acerta o volume.",
+  "Impulse responses for the CAB block. The pedal keeps the first 85 ms of the WAV file and evens out its level. A long one takes two slots; with no two free together, 42 ms are kept.": "IRs para o bloco CAB. A pedaleira guarda os primeiros 85 ms do WAV e acerta o volume. Um IR longo ocupa dois espaços; sem dois livres seguidos, ficam 42 ms.",
+  "The long IR before it takes this slot too": "O IR longo anterior ocupa este espaço também", "The long IR before it takes this slot too.": "O IR longo anterior ocupa este espaço também.",
   "Free amp captures shared by players.": "Capturas de amp de graça, compartilhadas por músicos.",
   "Opens in its own window: sign in there and choose a tone. Its A2 captures come back here.": "Abre numa janela própria: entre lá e escolha um timbre. As capturas A2 voltam para cá.", "in every preset": "em todos os presets",
 };

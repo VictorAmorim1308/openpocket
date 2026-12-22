@@ -154,7 +154,10 @@ static struct {
 #define UA_HI (128u + UA_DEEP)
 #endif
 #endif
+#ifndef UAC_RATE                 /* (OpenPocket v48: 48000, the I2S rate then; without FELUCCA_UAC_48K, whose 48 is resampled) */
 #define UAC_RATE 44100u
+#endif
+#define UAC_BASE (UAC_RATE / 1000u)   /* whole frames a ms: 44 or 48 */
 /* The packets follow the I2S clock (6 MHz / 136 = 44,117.647 Hz; resampled x 160 / 147 at 48 kHz, 48,019.21 Hz) as a
  * steady pattern, as an asynchronous device's clock: 44 frames a ms and one more every ~8.5 ms (48 and one more
  * every ~52 ms at 48 kHz). The ring's fill then steers what is left (the crystals' difference) by one frame a render
@@ -162,7 +165,7 @@ static struct {
  * steering every packet until the next render's measurement sent 5..6 short or long ones in a row (heard there as
  * dropouts about once a second; macOS and Ableton Live took them) */
 #define UA_ACC_ONE 100000u
-#define UA_FRAC44 11765u
+#define UA_FRAC44 (UAC_RATE == 44100u ? 11765u : 0u)   /* (48 kHz: the rate is not measured; the fill steers) */
 #define UA_FRAC48 1921u
 #if FELUCCA_UAC_48K
 /* 48 kHz: the same times in 48 kHz frames (x 160 / 147); a render of HALF_FRAMES gives 139..140 frames */
@@ -174,7 +177,7 @@ static struct {
 #define UA_MAXF 49u              /* frames in the largest packet: 48 + 1 */
 _Static_assert(UA_HI48 + UA_REND48 + UA_MAXF < UA_N, "the ring holds the band, a render and a packet (48 kHz)");
 #else
-#define UA_MAXF 46u              /* frames in the largest packet */
+#define UA_MAXF (UAC_BASE + 2u)  /* frames in the largest packet */
 #endif
 #define UAC_MAXP (UA_MAXF * 4u)
 #ifndef UA_BAND_VAR               /* (a measurement build whose band is set at run time: OpenPocket's OP_UADEV) */
@@ -210,7 +213,7 @@ static struct {
 #ifndef UO_N
 #define UO_N 2048u               /* frames; a power of two */
 #endif
-#define UO_MAXF 49u              /* frames in the largest packet the host may send (44.1: 44 or 45) */
+#define UO_MAXF (UAC_BASE + 5u > 50u ? 50u : 49u)   /* frames in the largest packet the host may send (44.1: 44 or 45; 48: 48, 49) */
 #define UO_MAXP (UO_MAXF * 4u)
 #ifndef UO_TGT
 #define UO_TGT (2u * HALF_FRAMES)   /* the fill a render aims to start at: ~11.6 ms with 256-frame halves */
@@ -441,7 +444,7 @@ static uint32_t midi_out_room(void)                  /* free slots in the out ri
     9, 4, (o), 0, 0, 1, 2, 0, 0,                           /* the output stream, alt 0: no bandwidth */ \
     9, 4, (o), 1, 1, 1, 2, 0, 0,                           /* alt 1: the stream */                      \
     7, 0x24, 1, 3, 1, 0x01, 0x00,                          /* AS general: terminal 3, delay 1, PCM */   \
-    11, 0x24, 2, 1, 2, 2, 16, 1, 0x44, 0xAC, 0x00,         /* type I: 2 ch, 16 bit, 44100 */            \
+    11, 0x24, 2, 1, 2, 2, 16, 1, UAC_RATE & 0xFF, (UAC_RATE >> 8) & 0xFF, UAC_RATE >> 16,   /* type I: 2 ch, 16 bit */ \
     9, 5, 0x04, 0x09, UO_MAXP & 0xFF, UO_MAXP >> 8, 1, 0, 0,   /* EP4 OUT isochronous adaptive, 1 ms */ \
     7, 0x25, 1, 0x00, 0, 0, 0,                             /* CS endpoint: no controls */
 #else
@@ -496,7 +499,12 @@ static uint32_t midi_out_room(void)                  /* free slots in the out ri
     7, 5, 0x03, 2, 64, 0, 0,                               /* EP3 OUT bulk */                           \
     7, 5, 0x83, 2, 64, 0, 0,                               /* EP3 IN bulk */
 #define CDC_LEN 66                                         /* with its IAD */
-#define BCD_LO(cdc) (0x10 * (FELUCCA_UAC + FELUCCA_UAC_48K) + 0x40 * FELUCCA_UAC_OUT + 0x08 * FELUCCA_UAC_AS_FIRST + \
+#if FELUCCA_UAC
+#define BCD_48 (0x02 * (UAC_RATE == 48000u))                /* OpenPocket v48: another rate, learnt anew */
+#else
+#define BCD_48 0
+#endif
+#define BCD_LO(cdc) (BCD_48 + 0x10 * (FELUCCA_UAC + FELUCCA_UAC_48K) + 0x40 * FELUCCA_UAC_OUT + 0x08 * FELUCCA_UAC_AS_FIRST + \
                      0x80 * (FELUCCA_UAC_MIDI_LAST == 1) + ((cdc) ? 0x01 + 2 * FELUCCA_USB_LAYOUT : 0))
 #define BCD_HI (0x03 + (FELUCCA_UAC_MIDI_LAST == 2) + 2 * FELUCCA_UAC_IAD)
 #define D_DEV(bcdusb, cls, sub, proto, cdc)                                                          \
@@ -1511,7 +1519,7 @@ static __attribute__((noinline)) void uac_tap(const int32_t *out, uint32_t n)   
  * primed, silence. An empty ring repeats the last frame. Returns the frame count. */
 static uint32_t uac_packet(uint32_t *d)
 {
-    uint32_t n = 44u, r, fill, k, i, lo = UA_LO, hi = UA_HI, frac = UA_FRAC44;
+    uint32_t n = UAC_BASE, r, fill, k, i, lo = UA_LO, hi = UA_HI, frac = UA_FRAC44;
 #if FELUCCA_UAC_48K
     if (uac.r48) {                                      /* 48 frames a ms and the I2S clock's 0.0192 */
         n = 48u;
@@ -1631,7 +1639,7 @@ static __attribute__((noinline)) void uac_play(int32_t *out, uint32_t n, uint32_
     uo.err += ((float)fill - (float)UO_TGT - uo.err) * 0.05f;
     adj = uo.err * 2.0f;                                /* Q16 per frame of error */
     adj = adj > 400.0f ? 400.0f : adj < -400.0f ? -400.0f : adj;
-    step = (uint32_t)(65510.0f + adj);                  /* 65536 x 44100 / 44117.6 */
+    step = (uint32_t)((UAC_RATE == 44100u ? 65510.0f : 65536.0f) + adj);                  /* 65536 x 44100 / 44117.6 */
     if (fill < (uint32_t)(((uint64_t)n * step) >> 16) + 2u) {
         uo.underruns++;                                 /* ran dry: prime again */
         uo.go = 0;

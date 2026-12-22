@@ -5,7 +5,7 @@
 import { PORT_RE } from "./pxota.js";
 import { ports, candidateInputs, outputFor, openPort } from "./pxports.js";
 import { pack7, SLOT_BYTES } from "./pxnam.js";
-import { IR_BYTES, IR_CHUNK } from "./pxir.js";
+import { IR_CHUNK, irFit } from "./pxir.js";
 
 const H = [0x7D, 0x4F, 0x50];
 export const C = { INFO: 1, CAT_BLOCK: 2, CAT_TYPE: 3, TEXTS: 4, STATE: 5, SET: 6, ORDER: 7, NAME: 8, PUT: 9, SELECT: 10,
@@ -303,17 +303,30 @@ export class Editor {
     const r = new Reader(await this.request(C.IR_LIST));
     const n = r.b(), out = [];
     for (let i = 0; i < n; i++) { const used = !!r.b(), name = r.s(); out.push({ slot: i, used, name }); }
+    // BassBox Studio v48: what it takes (bit 0: 48 kHz, bit 1: long ones), and each slot: 2 a long one, 3 the end of the one before
+    const caps = r.i < r.a.length ? r.b() : 0;
+    this.irCaps = { r48: !!(caps & 1), long: !!(caps & 2) };
+    if (caps) for (const s of out) { const k = r.b(); s.long = k === 2; if (k === 3) { s.used = s.cont = true; s.name = `(${out[s.slot - 1].name})`; } }
+    this.irSlots = out;
     return out;
+  }
+  // the record for that slot: long if the slot after it is free (or is already its own end)
+  async irFor(slot, bytes) {
+    const l = await this.irList(), a = l[slot + 1];
+    return irFit(bytes, this.irCaps, !!a && (!a.used || (a.cont && l[slot].long)));
   }
   // a packed IR (pxir.js packIr) into slot `slot`: pieces, then the flash write. rc 0 ok, 1 invalid, 2 flash
   async irUpload(slot, bytes, progress = () => {}) {
+    bytes = await this.irFor(slot, bytes);
     await this.irStage(bytes, (f) => progress(f * 0.95));
     const rc = (await this.request(C.IR_COMMIT, [slot], 6000))[1];
     progress(1);
     return rc;
   }
   async irStage(bytes, progress = () => {}, only) {
-    if (bytes.length !== IR_BYTES) throw new Error("IR: wrong size");
+    if (!this.irCaps) await this.irList();
+    if (!this.irCaps.r48) bytes = irFit(bytes, this.irCaps, false);   // (a firmware before v48)
+    if (![4064, 8176].includes(bytes.length)) throw new Error("IR: wrong size");
     const n = Math.ceil(bytes.length / IR_CHUNK), list = only || [...Array(n).keys()];
     for (const [j, i] of list.entries()) {
       const piece = bytes.slice(i * IR_CHUNK, (i + 1) * IR_CHUNK);
@@ -325,6 +338,15 @@ export class Editor {
   async irPreview(slot) {
     try { return (await this._try(C.IR_PREVIEW, [slot === null ? 127 : slot], 2500))[1]; }
     catch (e) { if (e.code === "timeout") return null; throw e; }
+  }
+  // the staged IR into its slot; a long one that finds the next slot taken is sent again short
+  async irCommitFit(slot, bytes) {
+    const rc = await this.irCommit(slot);
+    if (rc !== 4) return rc;
+    const short = await this.irFor(slot, bytes);
+    if (short === bytes) return rc;
+    await this.irStage(short);
+    return this.irCommit(slot);
   }
   async irCommit(slot) { return (await this.request(C.IR_COMMIT, [slot], 6000))[1]; }
   async irErase(slot) { return (await this.request(C.IR_ERASE, [slot], 6000))[1]; }

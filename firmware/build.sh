@@ -52,9 +52,12 @@ if [ -n "$CHAN" ]; then
   rm -f "$APP"
   echo "Test channel: $CHAN, version $TESTVER -> $APP, $PKG"
 fi
-# AC791N hardware FPU (same options as the JieLi SDK for the WL82) + DSP engine at 44.1 kHz
+# AC791N hardware FPU (same options as the JieLi SDK for the WL82) + DSP engine
 FP="-mcpu=r3 -mfprev1"
-DSPDEF="-DPX_SR=44100.0f -DPX_OVERSAMPLE=4 -DPX_USER_EXTERN=1"   # (the user slots' readers are the firmware's: engine/px_dsp.c)
+# v48: the whole pedal at 48 kHz, the rate NAM captures are made at, and IRs of 4096 samples (85 ms). The Bluetooth test
+# images stay at 44.1 kHz and 2048: their memory is full, and their music path is made for 44.1
+if [ -n "$OP_BLE" ]; then RATE="-DPX_SR=44100.0f -DPX_IR_LEN=2048"; else RATE="-DPX_SR=48000.0f -DPX_IR_LEN=4096"; fi
+DSPDEF="$RATE -DPX_OVERSAMPLE=4 -DPX_USER_EXTERN=1"   # (the user slots' readers are the firmware's: engine/px_dsp.c)
 DSPDEF="$DSPDEF -DPX_BASS=${OP_BASS:-1}"   # OpenPocket Bass: the bass factory presets and EQ -> AMP order (OP_BASS=0: the guitar ones)
 [ -n "$OP_BLE" ] && DSPDEF="$DSPDEF -DPXN_LEAN=1 -DPXN_HOT_RAM=1 -DPX_RUNS=0"   # v40.2: the test image's flash is full (engine/px_nam.c; v40.4: px_dsp.c PX_RUNS)
 INC="-I$HERE/inc -I$HERE/../engine"

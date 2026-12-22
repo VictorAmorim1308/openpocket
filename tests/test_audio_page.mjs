@@ -50,7 +50,7 @@ ok(await page.locator("[data-panel=device]").isHidden(), "the device panel waits
 await page.click("#play");
 ok(await until(async () => (await audio()).running && await db("#in-meter") > -50), "Play starts the context and the input meter moves");
 a = await audio();
-ok(a.sampleRate === 44100, "the context runs at the engine's rate");
+ok(a.sampleRate === 48000, "the context runs at the engine's rate");
 ok(await until(async () => await db("#out-meter") > -50), "the output meter moves");
 ok(await until(async () => (await audio()).heard === (await state()).name), "what is heard is the preset on the screen");
 ok(await until(async () => (await state()).dsp.load !== 42, 2000), "the load on the pedal's status is measured");

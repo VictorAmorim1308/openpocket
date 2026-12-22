@@ -107,6 +107,9 @@ static void fm1_delay_ms(uint32_t ms) { (void)ms; }
 #include "px_uaconf.h"                          /* the pedal's streams and rings (px_usb.h) */
 #endif
 #include "usb.c"
+#ifndef T_REF
+static const uint8_t T_RATE[3] = {UAC_RATE & 0xFF, (UAC_RATE >> 8) & 0xFF, UAC_RATE >> 16};
+#endif
 static uint32_t ota_now_ms(void) { return 0; }
 static void ota_idle(void) { }
 
@@ -210,7 +213,7 @@ static void test_off(void)
     CHECK(ctrl(0x01, 11, 1, 1, 0, 0), "off: SET_INTERFACE 1 alt 1 is refused (interface 1 is MIDI)");
     CHECK(!ctrl(0x01, 11, 0, 1, 0, 0), "off: SET_INTERFACE 1 alt 0 is accepted");
     CHECK(!uac.alt && !uo.alt, "off: no stream opens");
-    CHECK(ctrl(0x22, 1, 0x0100, 0x84, 3, (const uint8_t *)"\x44\xAC\x00"), "off: the sampling frequency request is refused");
+    CHECK(ctrl(0x22, 1, 0x0100, 0x84, 3, T_RATE), "off: the sampling frequency request is refused");
     CHECK(ctrl(0x02, 1, 0, 0x84, 0, 0), "off: CLEAR_FEATURE on endpoint 4 is refused");
     for (int i = 0; i < 100; i++) usb_poll();
     CHECK(m_tx4_n == 0u, "off: nothing is ever queued on endpoint 4");
@@ -250,8 +253,8 @@ static void test_on(void)
     CHECK(!ctrl(0x01, 11, 1, 1, 0, 0) && uac.alt == 1u, "on: SET_INTERFACE 1 alt 1 opens the record stream");
     CHECK(!ctrl(0x81, 10, 0, 1, 1, 0) && m_e0_n == 1u && m_e0_in[0] == 1u, "on: GET_INTERFACE 1 answers 1");
     CHECK(!ctrl(0x01, 11, 1, 2, 0, 0) && uo.alt == 1u, "on: SET_INTERFACE 2 alt 1 opens the playback stream");
-    CHECK(!ctrl(0x22, 1, 0x0100, 0x84, 3, (const uint8_t *)"\x44\xAC\x00"), "on: the sampling frequency 44100 is accepted");
-    CHECK(!ctrl(0xA2, 0x81, 0x0100, 0x84, 3, 0) && m_e0_n == 3u && !memcmp(m_e0_in, "\x44\xAC\x00", 3), "on: the sampling frequency reads 44100");
+    CHECK(!ctrl(0x22, 1, 0x0100, 0x84, 3, T_RATE), "on: the sampling frequency is accepted");
+    CHECK(!ctrl(0xA2, 0x81, 0x0100, 0x84, 3, 0) && m_e0_n == 3u && !memcmp(m_e0_in, T_RATE, 3), "on: the sampling frequency reads as set");
     CHECK(!ctrl(0x01, 11, 0, 3, 0, 0) && ctrl(0x01, 11, 1, 3, 0, 0), "on: the MIDI interface has alt 0 only");
     CHECK(!ctrl(0x01, 11, 0, 1, 0, 0) && !uac.alt && !ctrl(0x01, 11, 0, 2, 0, 0) && !uo.alt, "on: alt 0 closes each stream");
 }
@@ -281,6 +284,9 @@ static void test_switch(void)                   /* the setting changed while a c
 
 /* ---- the streams over time. The pedal: a poll every 0.5 ms, a block of 128 frames every 128 / 44117.647 s, both on its
  * own clock (ppm against the computer's); the computer: a frame every 1 ms ---- */
+#ifndef T_HZ
+#define T_HZ (UAC_RATE == 48000u ? 48019.2 : 44117.647)   /* the I2S clock (48 kHz: not measured; -DT_HZ tries others) */
+#endif
 #define T_FS 1.0e12                             /* femtoseconds in a millisecond */
 static uint32_t rnd_s = 12345u;
 static uint32_t rnd(void) { rnd_s = rnd_s * 1664525u + 1013904223u; return rnd_s >> 8; }
@@ -288,7 +294,7 @@ static int32_t ramp(uint32_t k) { return (int32_t)(k % 20000u) - 10000; }   /* t
 
 static void test_record(double ppm, int late, const char *name)
 {
-    const double dev = 1.0 + ppm * 1e-6, t_poll = 0.5 * T_FS * dev, t_blk = 128.0 / 44117.647 * 1000.0 * T_FS * dev;
+    const double dev = 1.0 + ppm * 1e-6, t_poll = 0.5 * T_FS * dev, t_blk = 128.0 / T_HZ * 1000.0 * T_FS * dev;
     double tp = t_poll, tb0 = t_blk, tb = t_blk, th = T_FS, end = 600.0e3 * T_FS;
     uint32_t made = 0, got = 0, bad = 0, zeros = 0, short_ = 0, pk[3] = {0, 0, 0}, missed0 = 0;
     uint32_t un0, ov0, st0, up0, dn0;
@@ -317,7 +323,7 @@ static void test_record(double ppm, int late, const char *name)
         if (m_ep[4][1] & 0x01u) {
             const uint32_t nf = m_tx4_n / 4u;
             m_ep[4][1] &= (uint8_t)~0x01u;
-            if (nf >= 43u && nf <= 46u) pk[nf == 44u ? 0 : nf == 45u ? 1 : 2]++; else short_++;
+            if (nf >= UAC_BASE - 1u && nf <= UAC_BASE + 2u) pk[nf == UAC_BASE ? 0 : nf == UAC_BASE + 1u ? 1 : 2]++; else short_++;
             for (uint32_t i = 0; i < nf; i++) {
                 const int32_t l = (int16_t)m_tx4[i], r = (int16_t)(m_tx4[i] >> 16);
                 if (l != r) bad++;
@@ -336,15 +342,15 @@ static void test_record(double ppm, int late, const char *name)
     CHECK(uac.underruns == un0 && uac.overruns == ov0 && uac.missed == missed0 && uac.stalls == st0 && !short_, msg);
     snprintf(msg, sizeof msg, "%s: the ring's fill at a block's start leaves 0.6 ms in hand and room for a block (%u..%u of %u)", name,
              uac.fill_lo, uac.fill_hi, (unsigned)UA_N);
-    CHECK((late || uac.fill_lo >= 26u) && uac.fill_hi + A_FR + 46u < UA_N, msg);   /* (a late block finds less: no gap is the test) */
-    printf("  %s: packets of 44 / 45 / other: %u / %u / %u, steered +%u -%u, fill %u..%u, %.3f frames a ms\n", name, pk[0], pk[1],
+    CHECK((late || uac.fill_lo >= 26u) && uac.fill_hi + A_FR + UA_MAXF < UA_N, msg);   /* (a late block finds less: no gap is the test) */
+    printf("  %s: packets of the base / one more / other: %u / %u / %u, steered +%u -%u, fill %u..%u, %.3f frames a ms\n", name, pk[0], pk[1],
            pk[2], uac.adj_up - up0, uac.adj_down - dn0, uac.fill_lo, uac.fill_hi, (double)got / 600000.0);
 }
 
 static void test_play(double ppm, const char *name)
 {
-    const double dev = 1.0 + ppm * 1e-6, t_poll = 0.5 * T_FS * dev, t_blk = 128.0 / 44117.647 * 1000.0 * T_FS * dev;
-    const double w = 2.0 * 3.14159265358979 * 200.0 / 44100.0;   /* 200 Hz, L; R the same, inverted */
+    const double dev = 1.0 + ppm * 1e-6, t_poll = 0.5 * T_FS * dev, t_blk = 128.0 / T_HZ * 1000.0 * T_FS * dev;
+    const double w = 2.0 * 3.14159265358979 * 200.0 / (double)UAC_RATE;   /* 200 Hz, L; R the same, inverted */
     double tp = t_poll, tb = t_blk, th = T_FS, end = 600.0e3 * T_FS;
     uint32_t sent = 0, acc = 0, n_out = 0, jumps = 0, quiet = 0, lr = 0, fmin = ~0u, fmax = 0, un0, ov0;
     int32_t d[2 * A_FR], last = 0, peak = 0;
@@ -376,8 +382,8 @@ static void test_play(double ppm, const char *name)
             continue;
         }
         if (!(m_ep[4][4] & 0x01u)) {             /* the computer's frame: 44 or 45 frames (44.1 a ms on its clock) */
-            uint32_t nf = 44u;
-            acc += 100u;
+            uint32_t nf = UAC_BASE;
+            acc += UAC_RATE % 1000u;
             if (acc >= 1000u) { acc -= 1000u; nf++; }
             for (uint32_t i = 0; i < nf; i++) {
                 const int16_t s = (int16_t)lrint(10000.0 * sin(w * (double)(sent + i)));
@@ -394,7 +400,7 @@ static void test_play(double ppm, const char *name)
     snprintf(msg, sizeof msg, "%s: left and right kept apart, full level at MASTER 100 (peak %d of 2560000, %u frames off)", name, (int)peak, lr);
     CHECK(!lr && peak > 2540000 && peak <= 2560000, msg);
     snprintf(msg, sizeof msg, "%s: the ring's fill after a block's read leaves 0.6 ms in hand and stays inside it (%u..%u of %u)", name, fmin, fmax, (unsigned)UO_N);
-    CHECK(fmin >= 26u && fmax + 45u < UO_N, msg);
+    CHECK(fmin >= 26u && fmax + UAC_BASE + 1u < UO_N, msg);
     printf("  %s: fill %u..%u frames (target %u)\n", name, fmin, fmax, (unsigned)UO_TGT);
 }
 

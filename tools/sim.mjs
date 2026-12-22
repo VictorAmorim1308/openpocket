@@ -40,7 +40,7 @@ function compile(kind) {
   const stale = !existsSync(bin) || statSync(bin).mtimeMs < newest(["tests", "engine", "firmware", "firmware/bsp/chip", "loader"]);
   if (!stale) return bin;
   const p = PROGRAMS[kind];
-  const r = spawnSync(process.env.CC || "cc", ["-O1", "-Wall", "-Wno-unused-function", ...(kind === "pedal" ? [`-DPX_BASS=${BASS}`] : []), "-o", bin, ...p.src, ...p.libs], { cwd: ROOT, stdio: "inherit" });
+  const r = spawnSync(process.env.CC || "cc", ["-O1", "-Wall", "-Wno-unused-function", ...(kind === "pedal" ? [`-DPX_BASS=${BASS}`, "-DPX_SR=48000.0f", "-DPX_IR_LEN=4096"] : []), "-o", bin, ...p.src, ...p.libs], { cwd: ROOT, stdio: "inherit" });
   if (r.error || r.status !== 0) {
     throw new Error(r.error ? `no C compiler (${r.error.message}): install one (Xcode command line tools, build-essential) or set CC` : "the simulator did not compile");
   }

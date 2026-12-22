@@ -5,7 +5,10 @@
 #pragma once
 
 #define FELUCCA_UAC 1                           /* the pedal's sound to the computer (EP4 IN, asynchronous) */
-#define FELUCCA_UAC_48K 0                       /* 44.1 kHz only, as the stock firmware: no resampler in the interrupt */
+#if !defined(UAC_RATE) && defined(PX_SR)
+#define UAC_RATE ((uint32_t)PX_SR)              /* v48: the I2S rate, 48 kHz (the Bluetooth images: 44.1) */
+#endif
+#define FELUCCA_UAC_48K 0                       /* the one rate the pedal runs at: no resampler in the interrupt */
 #define FELUCCA_UAC_OUT 1                       /* the computer's playback to the pedal's output (EP4 OUT, adaptive) */
 #define FELUCCA_UAC_MIDI_LAST 1                 /* audio control, the streams, then MIDI: the order macOS 13-15 need (usb.c) */
 #define FELUCCA_UAC_SWITCH 1                    /* only while the setting is on (usb_uac_on) */
@@ -22,8 +25,9 @@
  * playback ring one that comes that much sooner (switched off); beyond it a few frames are held or the ring is primed
  * again, as at a preset change. */
 #if !OP_UADEV                                   /* (the measurement option sets them at run time, px_usb.h) */
-#define UA_LO 52u                               /* the band of the record ring's fill at a block's write: below, a packet one frame shorter */
-#define UA_HI 108u                              /*   above, one frame longer (one correction a block at most) */
-#define UA_PRIME 80u                            /* silence ahead of the first block: the band's middle */
-#define UO_TGT 208u                             /* the playback ring's fill a block's read aims at */
+#define UA_LO (UAC_RATE == 48000u ? 57u : 52u)                               /* the band of the record ring's fill at a block's write: below, a packet one frame shorter */
+#define UA_HI (UAC_RATE == 48000u ? 118u : 108u)                              /*   above, one frame longer (one correction a block at most) */
+#define UA_PRIME (UAC_RATE == 48000u ? 88u : 80u)                            /* silence ahead of the first block: the band's middle */
+#define UO_TGT (UAC_RATE == 48000u ? 232u : 208u)   /* (48 kHz: a packet and the margin are longer in frames) */
+                                                /* the playback ring's fill a block's read aims at */
 #endif

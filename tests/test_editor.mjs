@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Editor, presetToJSON, presetFromJSON, filePresets, parsePresetFile, clonePreset } from "../docs/pxedit.js";
 import { parseNam, levelTrim, packModel, readDi, a2Run, KERNELS, DILATIONS, NW } from "../docs/pxnam.js";
-import { parseWav, prepareIr, packIr, irName, resample, IR_LEN } from "../docs/pxir.js";
+import { parseWav, prepareIr, packIr, irName, resample, irFit, IR_LEN } from "../docs/pxir.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SIM = process.env.EDSIM || join(ROOT, "build", "edsim");
@@ -169,7 +169,7 @@ list = await ed.list();
   const layer = { input_size: 1, condition_size: 1, head: { out_channels: 1, kernel_size: 16, bias: true }, channels: 3,
     kernel_sizes: KERNELS, dilations: DILATIONS, activation: KERNELS.map(() => ({ type: "LeakyReLU", negative_slope: 0.01 })),
     bottleneck: 3, head1x1: { active: false }, layer1x1: { active: true }, gating_mode: KERNELS.map(() => "none") };
-  const a2 = { version: "0.7.0", architecture: "WaveNet", config: { layers: [layer], head: null, head_scale: 0.02 }, weights: w, sample_rate: 48000 };
+  const a2 = { version: "0.7.0", architecture: "WaveNet", config: { layers: [layer], head: null, head_scale: 0.02 }, weights: w, sample_rate: 44100 };
   const file = JSON.stringify({ architecture: "SlimmableContainer", config: { submodels: [{ max_value: 0.5, model: a2 }] } });
   let m = null, why = "";
   try { m = parseNam(file, "My Test Amp.nam"); } catch (e) { why = e.message; }
@@ -221,29 +221,35 @@ list = await ed.list();
   const w48 = parseWav(wav(48000, 24, 2, resp(48000, 200)));
   ok(w48.sampleRate === 48000 && w48.channels === 2 && w48.bits === 24 && w48.x.length === 9600, "IR: a 24-bit stereo WAV at 48 kHz is read");
   const ir = prepareIr(w48);
-  ok(ir.h.length === IR_LEN && Math.abs(ir.h[0]) > 0 && /48 kHz/.test(ir.note) && /45 ms/.test(ir.note) && Math.abs(ir.h[IR_LEN - 1]) < 1e-3,
-     `IR: from its onset, at 44.1 kHz, ${IR_LEN} samples, faded (${ir.note})`);
+  ok(ir.h.length === IR_LEN && ir.h.slice(0, 10).some((v) => v !== 0) && !/resampled/.test(ir.note) && /8[45] ms/.test(ir.note) && Math.abs(ir.h[IR_LEN - 1]) < 1e-3,
+     `IR: from its onset, at 48 kHz, ${IR_LEN} samples, faded (${ir.note})`);
   const sine = Array.from({ length: 4800 }, (_, i) => Math.sin(2 * Math.PI * 1000 * i / 48000));
-  const rs = resample(sine, 48000, 1000), errs = rs.slice(100, 900).map((v, i) => v - Math.sin(2 * Math.PI * 1000 * (i + 100) / 44100));
+  const rs = resample(sine, 48000, 1000, 44100), errs = rs.slice(100, 900).map((v, i) => v - Math.sin(2 * Math.PI * 1000 * (i + 100) / 44100));
   ok(Math.max(...errs.map(Math.abs)) < 1e-3, "IR: the resampling keeps a 1 kHz tone (error below -60 dB)");
   let bad = ""; try { parseWav(new ArrayBuffer(40)); } catch (e) { bad = e.message; }
   ok(/not a WAV/.test(bad), "IR: a file that is not a WAV is refused, with the reason");
-  const f32 = prepareIr(parseWav(wav(44100, 32, 1, resp(44100, 10).map((f) => [f[0]]))));
-  ok(f32.note === "" && f32.h[1000] === 0, "IR: a short float WAV at 44.1 kHz is kept as it is (zeros after its end)");
+  const f32 = prepareIr(parseWav(wav(48000, 32, 1, resp(48000, 10).map((f) => [f[0]]))));
+  ok(f32.note === "" && f32.h[1000] === 0, "IR: a short float WAV at 48 kHz is kept as it is (zeros after its end)");
   let il = await ed.irList();
   ok(il.length === 20 && il.every((x) => !x.used), "IR_LIST: 20 empty slots (OpenPocket Bass)");
   const name = irName("Mesa_4x12 V30.wav");
   const rc = await ed.irUpload(2, packIr(name, ir.h));
   il = await ed.irList();
   ok(rc === 0 && name === "MESA 4X12 V" && il[2].used && il[2].name === name, `IR: written into slot 3 (${il[2].name})`);
-  {   // OpenPocket Bass: 2000 samples in the 4 KiB sector, around the update loader's bytes 0xF00..0xF07 (left erased)
+  ok(il[2].long && il[3].cont && il[3].used, "IR: a long one (85 ms) takes the next slot too");
+  {   // v48: 4056 samples over two 4 KiB sectors, around the update loader's bytes 0xF00..0xF07 of each (left erased)
     const fp = join(TMP, "irflash.bin");
     s.lines.length = 0; s.raw(`#flash ${fp}`);
     for (let i = 0; i < 100 && !s.lines.some((l) => l.startsWith("#flash")); i++) await sleep(10);
-    const fl = readFileSync(fp), base = 0xF4000 + 2 * 0x1000, rec = packIr(name, ir.h);
-    const flat = Buffer.concat([fl.subarray(base, base + 0xF00), fl.subarray(base + 0xF08, base + 0xF08 + rec.length - 0xF00)]);
-    ok(fl.subarray(base + 0xF00, base + 0xF08).every((b) => b === 0xff) && flat.equals(Buffer.from(rec)) && rec.length === 64 + 2 * IR_LEN,
-       "IR: 2000 samples in the slot, the update loader's 8 bytes at 0xF00 left erased");
+    const fl = readFileSync(fp), base = 0xF4000 + 2 * 0x1000, rec = packIr(name, ir.h), nx = base + 0x1000;
+    const flat = Buffer.concat([fl.subarray(base, base + 0xF00), fl.subarray(base + 0xF08, nx + 0xF00), fl.subarray(nx + 0xF08, nx + 0x1000)]).subarray(0, rec.length);
+    ok([base, nx].every((x) => fl.subarray(x + 0xF00, x + 0xF08).every((b) => b === 0xff)) && flat.equals(Buffer.from(rec)) && rec.length === 64 + 2 * IR_LEN,
+       "IR: 4056 samples in the two slots, the update loader's 8 bytes at 0xF00 left erased");
+    const rs2 = await ed.irUpload(1, packIr("BESIDE", ir.h)), l2 = await ed.irList();
+    ok(rs2 === 0 && l2[1].used && !l2[1].long && l2[2].long, "IR: with no room for a long one, its first 42 ms");
+    ok(await ed.irErase(1) === 0, "IR: taken off again");
+    const old = irFit(rec, { r48: false, long: false }, false);
+    ok(old.length === 4064 && old[4] === 2, "IR: for a firmware before v48, 2000 samples at 44.1 kHz");
   }
   await ed.catalog();
   const cabB = cat.blocks.findIndex((b) => b.label === "CAB"), it = cat.blocks[cabB].types.findIndex((t) => t.name === "USER IR");
@@ -254,7 +260,7 @@ list = await ed.list();
   await ed.setType(cabB, it);
   ok(await ed.setParam(cabB, 0, kv) === kv && (await ed.state()).preset.type[cabB] === it, "IR: a sound uses it");
   const dmg = packIr(name, ir.h); dmg[64 + 300] ^= 0x21;
-  ok(await ed.irUpload(3, dmg) === 1 && !(await ed.irList())[3].used, "IR: a damaged IR is refused, the slot stays empty");
+  ok(await ed.irUpload(5, dmg) === 1 && !(await ed.irList())[5].used, "IR: a damaged IR is refused, the slot stays empty");
   ok(await ed.irErase(2) === 0 && !(await ed.irList())[2].used, "IR: the slot is cleared again");
 }
 ok(list[20].name === "STAGED A" && list[21].name === "STAGED B" && list[20].saved && !list[4].saved, "power cycle: the saved slots are still there");

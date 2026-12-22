@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 SRC="engine/px_wasm.c engine/px_dsp.c firmware/px_math.c"
 O=build/wasm; mkdir -p "$O"
 for f in $SRC; do
-  clang --target=wasm32 -O2 -fno-builtin -ffp-contract=off -nostdlibinc -Iengine -Ifirmware/inc -Wall -Wno-unused-function -c "$f" -o "$O/$(basename "$f" .c).o"
+  clang --target=wasm32 -O2 -fno-builtin -ffp-contract=off -DPX_SR=48000.0f -nostdlibinc -Iengine -Ifirmware/inc -Wall -Wno-unused-function -c "$f" -o "$O/$(basename "$f" .c).o"
 done
 wasm-ld --no-entry --strip-all -z stack-size=65536 "$O"/*.o -o tools/sim/px_engine.wasm
 cat $SRC engine/px_dsp.h engine/px_trim.h engine/px_nam.c engine/px_nam.h engine/px_nam_factory.h | sha256sum | cut -d' ' -f1 > tools/sim/px_engine.wasm.sources

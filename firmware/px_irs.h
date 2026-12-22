@@ -26,14 +26,21 @@ static uint32_t ir_addr(uint32_t s)
 }
 #define IR_MAGIC  0x5249504Fu                    /* "OPIR" */
 #define IR_HDR    64u
-/* OpenPocket Bass: version 2 holds PX_IR_TAPS (2000) samples; version 1 (1024) is still read. The samples run from byte
- * 64 to the sector's 0xF00, skip the update loader's 8 bytes there (left erased), and go on from 0xF08: 4072 bytes.
- * The editor sends them contiguous (64 + 2 x 2000 = 4064 bytes in the staging buffer); ir_flash_rw splits them. */
+/* A slot's record: the header, then n samples. Versions 1 (1024) and 2 (2000) are at 44.1 kHz, one sector. v48: version 4 is
+ * version 2 at 48 kHz; version 3 is a long one, 4056 samples at 48 kHz (84.5 ms), and takes its slot's sector and the next
+ * slot's, which is then no slot of its own (ir_cache.cont). What is not at the engine's rate is brought to it as it is loaded.
+ * In each sector the bytes 0xF00..0xF07 stay erased (the update loader's record): the samples go round them (ir_at). */
 #define IR_GAP_AT 0xF00u
 #define IR_GAP    8u
-#define IR_BYTES  (IR_HDR + PX_IR_TAPS * 2u)     /* 4064: the staged record (samples contiguous) */
+#define IR_P0     (IR_SLOT - IR_HDR - IR_GAP)     /* the samples' bytes in the first sector, 4024 */
+#define IR_TAPS_LONG 4056u
+#if OP_BLE_TEST                                  /* (the Bluetooth images: no room to stage a long one; one there is played) */
+#define IR_BYTES  (IR_HDR + PX_IR_TAPS * 2u)
+#else
+#define IR_BYTES  (IR_HDR + IR_TAPS_LONG * 2u)   /* 8176: the staged record (samples contiguous) */
+#endif
 #define IR_CHUNK  112u                           /* bytes per IR_WRITE (7-bit packed: 128) */
-typedef char ir_fit_check[IR_BYTES + IR_GAP <= IR_SLOT ? 1 : -1];
+typedef char ir_fit_check[IR_TAPS_LONG * 2u <= IR_P0 + IR_SLOT - IR_GAP && PX_IR_TAPS * 2u <= IR_P0 ? 1 : -1];
 
 typedef struct {
     uint32_t magic;
@@ -47,31 +54,83 @@ typedef char ir_hdr_check[sizeof(ir_hdr_t) == IR_HDR ? 1 : -1];
 typedef char ir_stage_check[sizeof nm_stage >= IR_BYTES ? 1 : -1];
 #define ir_stage nm_stage                        /* (the NAM models' staging buffer: one upload at a time) */
 
-static struct { uint8_t ok; char name[12]; } ir_cache[PX_IR_N];
+static struct { uint8_t ok, lng, cont; char name[12]; } ir_cache[PX_IR_N];
 static uint32_t ir_gen;
 static uint8_t ir_pv = 0xFFu;                    /* OpenPocket Bass: IR_PREVIEW, as nm_pv (px_models.h): the staged IR in slot ir_pv */
 
 static int ir_hdr_ok(const ir_hdr_t *h)
 {
-    return h->magic == IR_MAGIC && ((h->ver == 1u && h->n == 1024u) || (h->ver == 2u && h->n == PX_IR_TAPS))
+    return h->magic == IR_MAGIC && ((h->ver == 1u && h->n == 1024u) || ((h->ver == 2u || h->ver == 4u) && h->n == PX_IR_TAPS) ||
+                                    (h->ver == 3u && h->n == IR_TAPS_LONG))
         && h->scale > 0.0f && h->scale < 1000.0f;
 }
-/* the samples' bytes [0, n) of the slot at base, around the gap: read (w == 0) into buf, or written from buf */
-static int ir_flash_rw(uint32_t base, uint8_t *buf, uint32_t n, int w)
+/* where byte o of slot s's samples is in the flash, and how many follow it there */
+static uint32_t ir_at(uint32_t s, uint32_t o, uint32_t *run)
 {
-    const uint32_t a = IR_HDR + n <= IR_GAP_AT ? n : IR_GAP_AT - IR_HDR;
-    if (w ? fl_write(base + IR_HDR, buf, a) : ota_fread(base + IR_HDR, buf, a)) return 1;
-    if (n > a && (w ? fl_write(base + IR_GAP_AT + IR_GAP, buf + a, n - a) : ota_fread(base + IR_GAP_AT + IR_GAP, buf + a, n - a)))
-        return 1;
+    uint32_t base = ir_addr(s), at = IR_HDR + o;
+    if (o >= IR_P0) { base = ir_addr(s + 1u); at = o - IR_P0; }
+    if (at < IR_GAP_AT) *run = IR_GAP_AT - at;
+    else { at += IR_GAP; *run = IR_SLOT - at; }
+    return base + at;
+}
+static int ir_flash_rw(uint32_t s, uint8_t *buf, uint32_t n, int w)   /* the first n bytes of slot s's samples */
+{
+    for (uint32_t o = 0, m, a; o < n; o += m) {
+        a = ir_at(s, o, &m);
+        if (m > n - o) m = n - o;
+        if (w ? fl_write(a, buf + o, m) : ota_fread(a, buf + o, m)) return 1;
+    }
     return 0;
+}
+/* n samples at rate from -> h, m of them at PX_SR (windowed sinc, 16 zero crossings a side). s: past h's end */
+static void ir_resample(float *h, int m, const int16_t *s, int n, float k, uint32_t from)
+{
+    const uint32_t to = (uint32_t)PX_SR, g = 300u;     /* 44100 / 300 = 147, 48000 / 300 = 160 */
+    const uint32_t up = to / g, dn = from / g;
+    const float fc = up < dn ? (float)up / (float)dn : 1.0f;
+    const int Z = 17;
+    const float cx = cosf(3.14159265f * fc), sx = sinf(3.14159265f * fc), cw = cosf(3.14159265f / (float)(Z + 1)), sw = sinf(3.14159265f / (float)(Z + 1));
+    for (int i = 0; i < m; i++) {
+        const uint32_t t = (uint32_t)i * dn;
+        const int c = (int)(t / up);
+        const float fr = (float)(t % up) / (float)up;
+        /* the sine and the Hann window's cosine step by a fixed angle: by recurrence (a load is one preset change's) */
+        const float d0 = (float)(1 - Z) - fr, ax = 3.14159265f * fc, aw = 3.14159265f / (float)(Z + 1);
+        float sn = sinf(ax * d0), cs = cosf(ax * d0), wc = cosf(aw * d0), ws = sinf(aw * d0), acc = 0.0f;
+        for (int j = c - Z + 1; j <= c + Z; j++) {
+            const float x = ax * ((float)(j - c) - fr);
+            if (j >= 0 && j < n) acc += (float)s[j] * (0.5f + 0.5f * wc) * (x > -1.0e-3f && x < 1.0e-3f ? 1.0f : sn / x);
+            const float t1 = sn * cx + cs * sx, t2 = wc * cw - ws * sw;
+            cs = cs * cx - sn * sx; sn = t1; ws = ws * cw + wc * sw; wc = t2;
+        }
+        h[i] = acc * k * fc * ((float)dn / (float)up);   /* (as much energy a second, whatever the rate; ir_load_h levels it anyway) */
+    }
+}
+static void ir_expand(float *h, const int16_t *sm, const ir_hdr_t *hd)   /* the record's samples -> h, PX_IR_LEN at PX_SR */
+{
+    const float k = hd->scale / 32767.0f;
+    const uint32_t from = hd->ver <= 2u ? 44100u : 48000u;
+    int n = hd->n;
+    if (from == (uint32_t)PX_SR) {
+        if (n > PX_IR_LEN) n = PX_IR_LEN;
+        for (int i = 0; i < n; i++) h[i] = (float)sm[i] * k;
+    } else {
+        int m = (int)((uint32_t)n * ((uint32_t)PX_SR / 300u) / (from / 300u));
+        if (m > PX_IR_LEN) m = PX_IR_LEN;
+        ir_resample(h, m, sm, n, k, from);
+        n = m;
+    }
+    if (n == PX_IR_LEN) for (int i = 0; i < 32; i++) h[n - 1 - i] *= (float)(i + 1) / 33.0f;   /* (cut short: no click at its end) */
+    for (int i = n; i < PX_IR_LEN; i++) h[i] = 0.0f;
 }
 static void ir_scan(void)
 {
     ir_hdr_t h;
     for (uint32_t s = 0; s < PX_IR_N; s++) {
-        ir_cache[s].ok = 0;
-        if (ota_fread(ir_addr(s), &h, sizeof h) || !ir_hdr_ok(&h)) continue;
-        ir_cache[s].ok = 1;
+        ir_cache[s].ok = ir_cache[s].lng = ir_cache[s].cont = 0;
+        if (s && ir_cache[s - 1u].lng) { ir_cache[s].cont = 1; continue; }   /* the end of the long one before it */
+        if (ota_fread(ir_addr(s), &h, sizeof h) || !ir_hdr_ok(&h) || (h.ver == 3u && s + 1u >= PX_IR_N)) continue;
+        ir_cache[s].ok = 1; ir_cache[s].lng = h.ver == 3u;
         nm_name_clean(ir_cache[s].name, h.name);
     }
     ir_gen++;
@@ -83,10 +142,7 @@ int px_ir_user(int slot, char *name12, float *h)
         const ir_hdr_t *hd = (const ir_hdr_t *)ir_stage;
         const int16_t *sm = (const int16_t *)(ir_stage + IR_HDR);
         nm_name_clean(name12, hd->name);
-        if (h) {
-            const float k = hd->scale / 32767.0f;
-            for (int i = 0; i < PX_IR_LEN; i++) h[i] = i < (int)hd->n ? (float)sm[i] * k : 0.0f;
-        }
+        if (h) ir_expand(h, sm, hd);
         return 1;
     }
     if (slot < 0 || slot >= PX_IR_N || !ir_cache[slot].ok) return 0;
@@ -94,14 +150,12 @@ int px_ir_user(int slot, char *name12, float *h)
     if (h) {
         ir_hdr_t hd;
         const uint32_t off = ir_addr((uint32_t)slot);
-        int16_t *sm = (int16_t *)h + PX_IR_LEN;        /* the samples into the upper half of h, then spread out */
+        int16_t *sm = (int16_t *)(h + PX_IR_LEN);      /* the samples into the free half after h (engine/px_dsp.h) */
         if (ota_fread(off, &hd, sizeof hd) || !ir_hdr_ok(&hd)) return 0;
         const int n = hd.n;
-        if (ir_flash_rw(off, (uint8_t *)sm, (uint32_t)n * 2u, 0)) return 0;
+        if (ir_flash_rw((uint32_t)slot, (uint8_t *)sm, (uint32_t)n * 2u, 0)) return 0;
         if ((uint16_t)ota_crc16((const uint8_t *)sm, (uint32_t)n * 2u, 0) != hd.crc) return 0;
-        const float k = hd.scale / 32767.0f;
-        for (int i = 0; i < n; i++) h[i] = (float)sm[i] * k;   /* (h[i] is past sm[i / 2]: read before written) */
-        for (int i = n; i < PX_IR_LEN; i++) h[i] = 0.0f;
+        ir_expand(h, sm, &hd);
     }
     return 1;
 }
@@ -110,50 +164,54 @@ static int ir_write_piece(uint32_t idx, const uint8_t *packed, uint32_t n)
 {
     uint32_t off = idx * IR_CHUNK;
     if (off >= IR_BYTES) return 1;
-    uint32_t want = IR_BYTES - off < IR_CHUNK ? IR_BYTES - off : IR_CHUNK;
-    return nm_unpack7(packed, n, ir_stage + off, want) == want ? 0 : 1;
+    const uint32_t sh = IR_HDR + PX_IR_TAPS * 2u;      /* (a short record's last piece is not a whole one) */
+    uint32_t want = IR_BYTES - off < IR_CHUNK ? IR_BYTES - off : IR_CHUNK, got = nm_unpack7(packed, n, ir_stage + off, want);
+    return got == want || (off < sh && sh - off < IR_CHUNK && got == sh - off) ? 0 : 1;
 }
 static int ir_check(void)                        /* the staged IR: 0 good, 1 invalid */
 {
     const ir_hdr_t *h = (const ir_hdr_t *)ir_stage;
-    if (!ir_hdr_ok(h) || h->ver != 2u) return 1;
-    return (uint16_t)ota_crc16(ir_stage + IR_HDR, PX_IR_TAPS * 2u, 0) != h->crc;
+    if (!ir_hdr_ok(h) || h->ver < 2u || IR_HDR + h->n * 2u > IR_BYTES) return 1;
+    return (uint16_t)ota_crc16(ir_stage + IR_HDR, h->n * 2u, 0) != h->crc;
 }
-/* IR_COMMIT: the staged IR into slot s. 0 ok, 1 invalid, 2 flash */
+/* IR_COMMIT: the staged IR into slot s. 0 ok, 1 invalid, 2 flash, 4 a long one and the next slot is taken (or s is the end of one) */
 static int ir_commit(uint32_t s)
 {
     ir_hdr_t *h = (ir_hdr_t *)ir_stage;
     if (s >= PX_IR_N || ir_check()) return 1;
+    const int lng = h->ver == 3u;
+    if (ir_cache[s].cont || (lng && (s + 1u >= PX_IR_N || ir_cache[s + 1u].ok))) return 4;
     nm_name_clean(h->name, h->name);
-    const uint32_t base = ir_addr(s);
+    const uint32_t base = ir_addr(s), nb = h->n * 2u;
     uint32_t k;
     int rc = 0;
     st_audio_hold(1);
     if (fl_erase4k(base, &k)) rc = 2;
-    if (!rc && ir_flash_rw(base, ir_stage + IR_HDR, IR_BYTES - IR_HDR, 1)) rc = 2;
+    if (!rc && (lng || ir_cache[s].lng) && fl_erase4k(ir_addr(s + 1u), &k)) rc = 2;   /* (a short one over a long one: its end too) */
+    if (!rc && ir_flash_rw(s, ir_stage + IR_HDR, nb, 1)) rc = 2;
     if (!rc && fl_write(base, ir_stage, IR_HDR)) rc = 2;   /* header last: a cut write leaves no valid slot */
     if (!rc) {
         static uint8_t chk[256];
         if (ota_fread(base, chk, IR_HDR) || memcmp(chk, ir_stage, IR_HDR)) rc = 2;
-        for (uint32_t o = 0, m; !rc && o < IR_BYTES - IR_HDR; o += m) {   /* the samples, in pieces that stop at the gap */
-            const uint32_t at = IR_HDR + o;
-            m = IR_BYTES - at < sizeof chk ? IR_BYTES - at : sizeof chk;
-            if (at < IR_GAP_AT && at + m > IR_GAP_AT) m = IR_GAP_AT - at;
-            if (ota_fread(base + (at < IR_GAP_AT ? at : at + IR_GAP), chk, m) || memcmp(chk, ir_stage + at, m)) rc = 2;
+        for (uint32_t o = 0, m, at; !rc && o < nb; o += m) {   /* the samples, in pieces */
+            at = ir_at(s, o, &m);
+            if (m > nb - o) m = nb - o;
+            if (m > sizeof chk) m = sizeof chk;
+            if (ota_fread(at, chk, m) || memcmp(chk, ir_stage + IR_HDR + o, m)) rc = 2;
         }
     }
     st_audio_hold(0);
     ir_scan();
     return rc;
 }
-/* OpenPocket Bass: IR_RENAME, as nm_rename (px_models.h): a version 2 slot read back, renamed, written again */
+/* OpenPocket Bass: IR_RENAME, as nm_rename (px_models.h): a slot (not a version 1) read back, renamed, written again */
 static int ir_rename(uint32_t s, const char *name)
 {
     ir_hdr_t *h = (ir_hdr_t *)ir_stage;
     if (s >= PX_IR_N || !ir_cache[s].ok) return 1;
     if (ota_fread(ir_addr(s), ir_stage, IR_HDR)) return 2;
-    if (!ir_hdr_ok(h) || h->ver != 2u) return 1;
-    if (ir_flash_rw(ir_addr(s), ir_stage + IR_HDR, IR_BYTES - IR_HDR, 0)) return 2;
+    if (!ir_hdr_ok(h) || h->ver < 2u || IR_HDR + h->n * 2u > IR_BYTES) return 1;
+    if (ir_flash_rw(s, ir_stage + IR_HDR, h->n * 2u, 0)) return 2;
     nm_name_clean(h->name, name);
     return ir_commit(s);
 }
@@ -162,9 +220,10 @@ static int ir_erase(uint32_t s)
 {
     uint32_t k;
     int rc = 0;
-    if (s >= PX_IR_N) return 1;
+    if (s >= PX_IR_N || ir_cache[s].cont) return 1;
     st_audio_hold(1);
     if (fl_erase4k(ir_addr(s), &k)) rc = 2;
+    if (!rc && ir_cache[s].lng && fl_erase4k(ir_addr(s + 1u), &k)) rc = 2;
     st_audio_hold(0);
     ir_scan();
     return rc;

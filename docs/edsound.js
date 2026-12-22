@@ -289,7 +289,7 @@ function paramChoices(b, t, k, param) {
       return Array.from({ length: ref.n }, (_, i) => {
         const value = indexKnob(i, ref.n), slot = i - ref.base, list = kind === "nam" ? app.nam.models : app.irs;
         const it = kind === "nam" ? list[i] : list[slot];
-        return { label: it ? it.name : param.texts[value], value, index: i, slot, kind, empty: slot >= 0 && it && !it.used, tag: slot >= 0 ? KINDS[kind].tag(slot) : "" };
+        return { label: it ? it.name : param.texts[value], value, index: i, slot, kind, empty: slot >= 0 && it && (!it.used || !!it.cont), tag: slot >= 0 ? KINDS[kind].tag(slot) : "" };
       });
     }
   }
@@ -403,7 +403,7 @@ function showAmpX(k) {
   c.closest(".prm").querySelector(".val").textContent = `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`;
 }
 // ---- OpenPocket Bass: the EQ's curve, as the pedal draws it (engine/px_dsp.c eq_design; 30 Hz..8 kHz, +-12 dB) ----
-const EQFS = 44100;
+const EQFS = 48000;
 function bqDesign(kind, f, q, db) {
   const A = 10 ** (db / 40), w = 2 * Math.PI * f / EQFS, c = Math.cos(w), s = Math.sin(w);
   if (kind === "peak") { const al = s / (2 * q); return [1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A]; }
@@ -503,7 +503,7 @@ function renderNote() {
   const ref = app.refs[kind], K = KINDS[kind], slot = knobIndex(p.p[b][0], ref.n) - ref.base;
   const list = kind === "nam" ? app.nam.models.filter((m) => m.user) : app.irs;
   const e = slot >= 0 ? app.held[kind].get(slot) : null, src = e && e.source;
-  if (slot >= 0 && list[slot] && !list[slot].used) {
+  if (slot >= 0 && list[slot] && (!list[slot].used || list[slot].cont)) {
     box.append(h("p", { class: "warn" }, icon("alert"), ` ${K.tag(slot)} is empty: this preset plays without ${K.without}. Choose another ${K.thing} above, or load one into ${K.tag(slot)}.`));
   } else if (src && src.from === "tone3000") {
     box.append(h("p", { class: "src" }, h("span", { class: "t3k-mark", text: "T3K" }), " ",

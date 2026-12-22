@@ -54,11 +54,13 @@ python3 tests/test_post5.py
 if python3 tests/test_post5.py "r6 = [sp+40]" "r6 = [sp+44]" > /dev/null 2>&1; then echo "test_post5 accepts a wrong routine"; exit 1; fi
 $CC -O2 -Iengine -Ifirmware tests/engine/change_test.c firmware/px_math.c -lm -o build/change_test && build/change_test | tail -1
 $CC -O2 -Iengine -Ifirmware tests/engine/ir_test.c firmware/px_math.c -lm -o build/ir_test && build/ir_test | tail -1
+$CC -O1 -g -fsanitize=address,undefined -DPX_BASS=1 -DPX_SR=48000.0f -DPX_IR_LEN=4096 -Iengine -Ifirmware tests/test_irs.c firmware/px_math.c -lm -o build/test_irs && build/test_irs | tail -1   # v48: long IRs, 48 kHz
 # OpenPocket Bass: BLEND (and through the pipeline), BASS CHORUS, BASS PEQ, the tuner down to the low B (its code taken
 # from firmware/px_audio.h), and with PX_BASS the bass factory presets
 awk '/---- tuner: the interrupt stores/{f=1} f{print} f&&/^    return TN_SR \/ tf;/{getline; print; exit}' firmware/px_audio.h > build/tuner_copy.h
 $CC -O2 -Iengine -Ifirmware -Ibuild tests/engine/bass_test.c firmware/px_math.c -lm -o build/bass_test && build/bass_test | tail -1
 $CC -O2 -DPX_BASS=1 -DPX_NAM_NO_FACTORY=0 -Iengine -Ifirmware -Ibuild tests/engine/bass_test.c firmware/px_math.c -lm -o build/bass_test_b && build/bass_test_b | tail -1
+$CC -O2 -DPX_BASS=1 -DPX_NAM_NO_FACTORY=0 -DPX_SR=48000.0f -DPX_IR_LEN=4096 -Iengine -Ifirmware -Ibuild tests/engine/bass_test.c firmware/px_math.c -lm -o build/bass_test_48 && build/bass_test_48 | tail -1   # v48: as the pedal runs
 # OpenPocket Bass: the BlackBox backup page's reads (docs/pxbackup.js) against a simulated stock BlackBox
 node tests/test_backup.mjs | tail -1
 node tests/test_restore.mjs | tail -1
@@ -79,6 +81,8 @@ build/test_usb_audio_ref > build/usb_desc_ref.txt
 if cmp -s build/usb_desc_off.txt build/usb_desc_ref.txt; then echo "USB AUDIO off: the descriptors are the earlier device's, byte for byte"
 else echo "USB AUDIO off: the descriptors differ from the earlier device's"; diff build/usb_desc_ref.txt build/usb_desc_off.txt; exit 1; fi
 build/test_usb_audio > build/usb_audio.log || { cat build/usb_audio.log; exit 1; }
+$CC $UAF -DPX_SR=48000.0f tests/test_usb_audio.c -lm -o build/test_usb_audio48   # v48: the pedal at 48 kHz
+build/test_usb_audio48 > build/usb_audio48.log || { cat build/usb_audio48.log; exit 1; }
 tail -1 build/usb_audio.log
 echo "== screen (every page fully drawn)"
 mkdir -p build/ui && $CC -O1 -Wall -Wno-unused-function -Iengine -Ifirmware -o build/uisim tests/uisim.c engine/px_dsp.c firmware/px_math.c -lm
