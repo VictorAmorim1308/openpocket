@@ -146,8 +146,8 @@ static int nm_commit(uint32_t s)
             if (ota_fread(base + o, chk, m) || memcmp(chk, nm_stage + o, m)) rc = 2;
         }
     }
+    nm_scan();                                               /* (v50: before the sound comes back: st_audio_hold) */
     st_audio_hold(0);
-    nm_scan();
     return rc;
 }
 
@@ -157,9 +157,11 @@ static int nm_rename(uint32_t s, const char *name)
 {
     nm_hdr_t *h = (nm_hdr_t *)nm_stage;
     if (s >= PX_NAM_NUSER || !nm_cache[s].ok) return 1;
-    if (ota_fread(NM_BASE + s * NM_SLOT, nm_stage, NM_BYTES)) return 2;
-    nm_name_clean(h->name, name);
-    return nm_commit(s);
+    st_audio_hold(1);
+    int rc = ota_fread(NM_BASE + s * NM_SLOT, nm_stage, NM_BYTES) ? 2 : 0;
+    if (!rc) { nm_name_clean(h->name, name); rc = nm_commit(s); }
+    st_audio_hold(0);
+    return rc;
 }
 /* NAM_ERASE: slot s emptied. 0 ok, 1 invalid, 2 flash */
 static int nm_erase(uint32_t s)
@@ -169,7 +171,7 @@ static int nm_erase(uint32_t s)
     if (s >= PX_NAM_NUSER) return 1;
     st_audio_hold(1);
     if (fl_erase4k(NM_BASE + s * NM_SLOT, &k) || fl_erase4k(NM_BASE + s * NM_SLOT + 0x1000u, &k)) rc = 2;
+    nm_scan();                                               /* (v50: before the sound comes back: st_audio_hold) */
     st_audio_hold(0);
-    nm_scan();
     return rc;
 }

@@ -165,13 +165,38 @@ export function confirmDialog({ title, body, confirm = "OK", danger = false, oth
   ]).then((v) => v ?? false);
 }
 
+// the file's own name, whole: what to go by when naming the slot
+const fileNote = (file) => h("div", { class: "file-note" }, h("span", { text: "Original file" }), h("b", { text: file }));
+// a name and a slot for a file -> { name, slot } or null. note(slot, name) -> { text, confirm, danger }
+export function slotDialog({ title, file, name, max, slot, slots, note }) {
+  return openDialog((done) => {
+    const input = h("input", { id: "dlg-input", value: name, maxLength: max, spellcheck: false, autocomplete: "off", autofocus: true, oninput: () => sync() });
+    const count = h("span", { class: "dim" }), sel = h("select", { id: "dlg-slot", onchange: () => sync() }, slots.map((s) => h("option", { value: s.value, text: s.text })));
+    const say2 = h("p", { class: "pick-note", "aria-live": "polite" }), ok = h("button", { type: "submit", class: "btn primary", id: "dlg-ok" });
+    sel.value = String(slot);
+    const sync = () => {
+      const n = note(+sel.value, input.value.trim().toUpperCase() || name);
+      count.textContent = `${input.value.length}/${max}`;
+      say2.textContent = n.text; ok.textContent = n.confirm; ok.className = `btn ${n.danger ? "danger" : "primary"}`;
+    };
+    sync();
+    setTimeout(() => input.select(), 0);
+    return [h("form", { method: "dialog", onsubmit: (e) => { e.preventDefault(); done({ name: input.value, slot: +sel.value }); } },
+      dlgHead(title),
+      h("div", { class: "dlg-body" }, fileNote(file),
+        h("label", { class: "field up" }, h("span", { class: "field-l" }, h("span", { text: "Name on the pedal" }), count), input),
+        h("label", { class: "field" }, h("span", { text: "Save into" }), sel), say2),
+      dlgFoot(h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => done(null) }), ok))];
+  });
+}
+
 // -> the text, or null
-export function promptDialog({ title, label, value = "", max = 13, confirm = "Rename", hint = "" }) {
+export function promptDialog({ title, label, value = "", max = 13, confirm = "Rename", hint = "", file = "" }) {
   return openDialog((done) => {
     const input = h("input", { id: "dlg-input", value, maxLength: max, spellcheck: false, autocomplete: "off", autofocus: true });
     const form = h("form", { method: "dialog", onsubmit: (e) => { e.preventDefault(); done(input.value); } },
       dlgHead(title),
-      h("div", { class: "dlg-body" }, h("label", { class: "field" }, h("span", { text: label }), input), hint && h("p", { class: "dim", text: hint })),
+      h("div", { class: "dlg-body" }, file && fileNote(file), h("label", { class: "field" }, h("span", { text: label }), input), hint && h("p", { class: "dim", text: hint })),
       dlgFoot(h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => done(null) }),
         h("button", { type: "submit", class: "btn primary", id: "dlg-ok", text: confirm })));
     setTimeout(() => input.select(), 0);

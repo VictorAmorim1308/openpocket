@@ -86,10 +86,15 @@ static uint32_t ota_crc16(const uint8_t *p, uint32_t n, uint32_t c)   /* as ota.
                           FL_IN(off, n, 0xFC000u, 0xFD000u))
 static int writes_ok = 1;
 static int flash_dirty;
-static int ota_fread(uint32_t off, void *p, uint32_t n) { if (off + n > sizeof nor) return -1; memcpy(p, nor + off, n); return 0; }
+static int sim_run, sim_held;           /* v50: the sound runs (after the start); it is held (its interrupt masked, CPU1 idle) */
+static void sim_flash(const char *what)
+{   /* on the pedal the flash is off meanwhile, and the second core runs the sound from it: a crash */
+    if (sim_run && !sim_held) { writes_ok = 0; fprintf(stderr, "edsim: %s with the sound running\n", what); }
+}
+static int ota_fread(uint32_t off, void *p, uint32_t n) { sim_flash("a flash read"); if (off + n > sizeof nor) return -1; memcpy(p, nor + off, n); return 0; }
 static int fl_erase4k(uint32_t off, uint32_t *took)
 {
-    *took = 0;
+    *took = 0; sim_flash("a flash erase");
     if (!ED_FL_OK(off, 0x1000u) || (off & 0xFFFu)) { writes_ok = 0; return -1; }
     memset(nor + off, 0xFF, 0x1000u);
     flash_dirty = 1;
@@ -98,6 +103,7 @@ static int fl_erase4k(uint32_t off, uint32_t *took)
 static int fl_write(uint32_t off, const void *p, uint32_t n)
 {
     const uint8_t *s = p;
+    sim_flash("a flash write");
     if (!ED_FL_OK(off, n)) { writes_ok = 0; return -1; }
     for (uint32_t i = 0; i < n; i++) nor[off + i] &= s[i];
     flash_dirty = 1;
@@ -109,8 +115,8 @@ static volatile uint8_t a_mute;
 static void fm1_wdt_feed(void) { }
 static void fm1_delay_ms(int ms) { (void)ms; }
 #define FM1_IRQ_ALNK0 0
-static void fm1_irq_mask(int i) { (void)i; }
-static void fm1_irq_unmask(int i) { (void)i; }
+static void fm1_irq_mask(int i) { (void)i; sim_held = 1; }
+static void fm1_irq_unmask(int i) { (void)i; sim_held = 0; }
 static void a_collect(void) { }
 #define ST_IRQ_OFF()
 static uint8_t px_flash_ok = 1;
@@ -433,6 +439,7 @@ __attribute__((export_name("ed_init"))) void ed_init(int blank)
     px_store_boot();
     nm_scan();
     ir_scan();
+    sim_run = 1;
     uc.screen = -1;
     ui_invalidate();
     printf("#port OpenPocket\n");
@@ -470,6 +477,7 @@ int main(int argc, char **argv)
     px_store_boot();                                    /* the slots, the last one saved, the settings (as the pedal boots) */
     nm_scan();
     ir_scan();
+    sim_run = 1;
     uc.screen = -1;
     ui_invalidate();
     printf("#port OpenPocket\n");

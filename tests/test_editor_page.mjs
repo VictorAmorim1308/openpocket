@@ -424,11 +424,36 @@ const free = (kind, slot) => page.locator(`#${kind}list .cell.empty[data-slot="$
   writeFileSync(fa1, JSON.stringify({ version: "0.5.4", architecture: "WaveNet", weights: [0.1], config: { layers: [{ channels: 16, kernel_sizes: [3], dilations: [1] }, { channels: 8 }] } }));
   await clearToasts();
   const [ch] = await Promise.all([page.waitForEvent("filechooser"), page.click("#namadd")]);
-  ok(ch.isMultiple(), "Add .nam files takes several files at once");
+  ok(ch.isMultiple(), "Load files takes several files at once");
   await ch.setFiles([fn, fa1, fb]);
-  ok(await toast(/2 captures on the pedal, 1 not added/, 30000), "three files: two captures sent to the first free slots, the A1 file refused");
+  ok(await toast(/2 ready to hear, 1 could not be opened/, 30000), "three files: two captures wait to be heard, the A1 file refused");
+  const tr = (kind, name) => page.locator(`#${kind}tray .tr`, { hasText: name });
+  ok(/^0\/16$/.test((await text("#namcap")).trim()) && await page.locator("#namtray .tr").count() === 3, "nothing goes to the pedal by itself: the three are in the list to hear");
+  ok(/not an A2 model/i.test(await tr("nam", "Old A1").textContent()) && (await tr("nam", "Page Amp").locator(".tr-n").textContent()) === "Page Amp", "the list shows each file's own name, and why the A1 file was refused");
+  await clearToasts();
+  await tr("nam", "Second").locator(".hear").click();
+  ok(await toast(/Second plays on the pedal now/, 30000) && /^0\/16$/.test((await text("#namcap")).trim()), "Hear: it plays on the pedal, still no slot taken");
+  await shot("editor_6_nam_tray.png");
+  const saveAs = async (kind, name, slot, nm) => {
+    await clearToasts();
+    await tr(kind, name).locator(".tr-save").click();
+    await dialog();
+    ok(new RegExp(name).test(await text("#dlg .file-note")), `Save: the dialog shows the original file (${name})`);
+    if (nm) await page.fill("#dlg-input", nm);
+    await page.selectOption("#dlg-slot", String(slot));
+    await shot("editor_6_nam_save.png");
+    await page.click("#dlg-ok");
+  };
+  await saveAs("nam", "Page Amp", 0);                       // (not the one playing: that one stops)
+  ok(await toast(/PAGE AMP is in U01/, 30000), "one saved without being heard");
+  await tr("nam", "Second").locator(".hear").click();
+  ok(await toast(/Second plays on the pedal now/, 30000), "the other heard");
+  await saveAs("nam", "Second", 1);
+  ok(await toast(/SECOND is in U02/, 30000), "and saved from the preview");
   ok((await srow("nam", 0).textContent()).includes("PAGE AMP") && (await srow("nam", 1).textContent()).includes("SECOND") && /^2\/16$/.test((await text("#namcap")).trim()), "U01 PAGE AMP, U02 SECOND");
-  ok(/not an A2 model/i.test(await text("#nam .queue")) && /Page Amp\.nam/.test(await srow("nam", 0).getAttribute("title")), "the list says why the A1 file was refused; each slot says which file it came from");
+  ok(/Page Amp/.test(await srow("nam", 0).locator(".fn").textContent()), "each slot says which file it came from");
+  await page.click("#namtrayclose");
+  ok(await page.locator("#namtray").count() === 0, "the list is closed");
   ok((await pedalState()).writesOk, "the flash was written only inside the preset store and the model slots");
   await shot("editor_6_nam.png");
   // a preset that plays U01
@@ -474,6 +499,7 @@ const free = (kind, slot) => page.locator(`#${kind}list .cell.empty[data-slot="$
   await srow("nam", 1).locator(".btn.icon").click();
   await menuItem("Rename…");
   await dialog();
+  ok(/Page Amp\.nam/.test(await text("#dlg .file-note")), "Rename shows the original file name");
   await page.fill("#dlg-input", "My Plexi");
   await page.click("#dlg-ok");
   ok(await toast(/U02 is MY PLEXI now/, 30000), "Rename a capture (sent again under its new name)");
@@ -494,10 +520,34 @@ const free = (kind, slot) => page.locator(`#${kind}list .cell.empty[data-slot="$
   ok(/U02 is empty: this preset plays without an amp/.test(await text("#blocknote")), "the AMP block of the preset that used it warns: empty slot");
   await go("models");
   await clearToasts();
-  await page.locator("#namlib .srow", { hasText: "MY PLEXI" }).locator("button", { hasText: "Send to the pedal" }).click();
+  await page.locator("#namlib .srow", { hasText: "MY PLEXI" }).locator("button", { hasText: "Save to the pedal" }).click();
+  await dialog();
+  ok(await page.inputValue("#dlg-slot") === "1", "the slot it left is proposed");
+  await page.click("#dlg-ok");
   ok(await toast(/MY PLEXI is in U02/, 30000), "Send to the pedal: back from the library into the slot it left");
   await page.waitForFunction(() => /1 preset/.test(document.querySelector('#namlist .cell.full[data-slot="1"]')?.textContent || ""), null, { timeout: 5000 }).catch(() => {});
   ok(/1 preset/.test(await srow("nam", 1).textContent()) && !/point to an empty slot/.test(await text("#namlist")), "the preset that named U02 plays the capture again: no warning left");
+  // several files kept on this computer, ticked and deleted together
+  {
+    const l = [21, 23, 25].map((k) => { const f = join(TMP, `Keep ${k}.nam`); writeFileSync(f, namFile(k)); return f; });
+    await clearToasts();
+    const [c2] = await Promise.all([page.waitForEvent("filechooser"), page.click("#namadd")]);
+    await c2.setFiles(l);
+    await toast(/3 ready to hear/, 30000);
+    await page.click("#namkeep");
+    await toast(/3 captures kept on this computer/);
+    ok(await page.locator("#namlib .srow").count() === 3 && await page.locator("#namtray").count() === 0, "kept on this computer: three files, none on the pedal");
+    await page.locator("#namlib .srow input").first().check();
+    ok(/\(1\)/.test(await text("#namdel")), "one ticked");
+    await page.check("#namall");
+    await shot("editor_6_nam_lib.png");
+    await page.click("#namdel");
+    await dialog();
+    ok(await page.locator("#dlg .del-list li").count() === 3, "the ones to delete are listed first");
+    await page.click("#dlg-ok");
+    ok(await toast(/3 files deleted/), "Select all, Delete selected");
+    ok(await page.locator("#namlib .srow").count() === 0, "gone from this computer");
+  }
   // a library kept across a reload of the page
   ok(await page.evaluate(async () => { const r = indexedDB.open("openpocket-library"); const db = await new Promise((res) => { r.onsuccess = () => res(r.result); }); const n = await new Promise((res) => { const q = db.transaction("files").objectStore("files").count(); q.onsuccess = () => res(q.result); }); db.close(); return n; }) === 2, "the library holds the two captures in the browser's own storage");
 }
@@ -511,11 +561,14 @@ const free = (kind, slot) => page.locator(`#${kind}list .cell.empty[data-slot="$
   const [ch] = await Promise.all([page.waitForEvent("filechooser"), free("ir", 2).click()]);
   await ch.setFiles(fw);
   // (OpenPocket Bass: an empty slot's chip opens the file to try: it plays from the pedal's memory, nothing written, then Save puts it in the slot)
-  ok(await toast(/GREEN 412 plays on the pedal now/, 20000), "a WAV file opened from IR slot 3's chip plays on the pedal before it is saved");
-  ok(await page.locator("#irtrial").count() === 1 && await page.inputValue("#irtrialslot") === "2" && /^0\/20$/.test((await text("#ircap")).trim()), "the trial panel: aimed at IR3, nothing written yet");
-  await page.fill("#irtrialname", "Green 4x12");
+  ok(await toast(/Green 412 plays on the pedal now/, 20000), "a WAV file opened from IR slot 3's chip plays on the pedal before it is saved");
+  ok(await page.locator("#irtray .tr.live").count() === 1 && /^0\/20$/.test((await text("#ircap")).trim()), "the list to hear: it plays, nothing written yet");
   await clearToasts();
-  await page.click("#irtrialsave");
+  await page.click("#irtray .tr-save");
+  await dialog();
+  ok(await page.inputValue("#dlg-slot") === "2", "Save proposes IR3, the slot that was clicked");
+  await page.fill("#dlg-input", "Green 4x12");
+  await page.click("#dlg-ok");
   ok(await toast(/GREEN 4X12 is in IR3/, 30000), "Save: written into IR3 under the name chosen");
   ok((await srow("ir", 2).textContent()).includes("GREEN 4X12") && /^2\/20$/.test((await text("#ircap")).trim()), "IR3 GREEN 4X12 (a long one: two slots)");
   ok((await pedalState()).writesOk, "the flash was written only inside the preset store, the model slots and the IR slots");
@@ -571,10 +624,15 @@ const free = (kind, slot) => page.locator(`#${kind}list .cell.empty[data-slot="$
   await page.waitForFunction(() => document.querySelectorAll("#t3kcard .mrow").length === 2, null, { timeout: 5000 });
   ok(/Plexi Lead/.test(await text("#t3kcard")) && /capturer/.test(await text("#t3kcard")) && /AMP · NAM/.test(await text("#t3kcard")) && /A capture for the test/.test(await text("#t3kcard")), "TONE3000: the tone (title, gear, format, creator, description)");
   ok(/vince/.test(await text("#t3k .card-head")), "TONE3000: who is signed in");
-  ok(/Next free slot \(U01\)/.test(await text("#t3kinto")), "TONE3000: the next free slot proposed (U01)");
   await clearToasts();
   await page.locator("#t3kcard .mrow button").first().click();
-  ok(await toast(/1 capture on the pedal/, 30000), "TONE3000: one capture got");
+  ok(await toast(/Plexi Lead A2 plays on the pedal now/, 30000), "TONE3000: one capture got, and heard before it is saved");
+  await clearToasts();
+  await page.click("#namtray .tr-save");
+  await dialog();
+  ok(await page.inputValue("#dlg-slot") === "0", "TONE3000: the next free slot proposed (U01)");
+  await page.click("#dlg-ok");
+  ok(await toast(/is in U01/, 30000), "TONE3000: saved");
   ok((await srow("nam", 0).textContent()).includes("PLEXI LEAD") && /TONE3000: Plexi Lead by capturer/.test(await srow("nam", 0).getAttribute("title")) && bearerOk,
     "TONE3000: the A2 model downloaded (with the token) into U01, with where it comes from");
   await shot("editor_7_tone3000.png");

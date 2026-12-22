@@ -232,6 +232,7 @@ static struct {                        /* the main loop's last DSP figures, for 
     uint32_t load, peak, cl[2];        /* the load (the peak while bypassed), the peak since the preset, each core's (layer split) */
     uint8_t cores, split, guard, late, bypass;   /* cores: 0 C0, 1 C1, 2 both ("2C"); guard: the safety bypass's limit, % */
     uint32_t hz;                       /* v48: the audio rate found at the start */
+    uint32_t crash, cpc, crets, cvec;  /* v50: the last crash since the pedal was last without power (0: none): page 2 */
 } ui_dg = {.guard = 85};
 static void ui_load_text(char *c, uint32_t l, int safe, int bypass, int late)
 {
@@ -1895,6 +1896,14 @@ static void diag_power(void)           /* page 2: the input levels, the output's
         int i = 0; b[0] = 0; b_str(b, "RAW  C9 "); while (b[i]) i++;
         i += r_str(b + i, bat_raw[0]); b[i] = 0; b_str(b, "  CH "); while (b[i]) i++; i += r_str(b + i, bat_raw[1]); b[i] = 0;
         ft_box(DG_X, 190, DG_W, b, &FT_SM, UI_DIM, UI_BG, 0);
+        b[0] = 0;
+        if (ui_dg.crash) {                                   /* v50: "CRASH 6 0200A1B4 02003C10": vector, PC, return address */
+            static const char X[] = "0123456789ABCDEF";
+            b_str(b, "CRASH "); b_num(b, ui_dg.cvec); i = 0; while (b[i]) i++;
+            for (int k = 0; k < 2; k++) { b[i++] = ' '; for (int s = 28; s >= 0; s -= 4) b[i++] = X[(k ? ui_dg.crets : ui_dg.cpc) >> s & 15u]; }
+            b[i] = 0;
+        }
+        ft_box(DG_X, 205, DG_W, b, &FT_SM, RED, UI_BG, 0);
     }
 }
 static void diag_frame(void)           /* the page's fixed parts */

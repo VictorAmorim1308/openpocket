@@ -200,8 +200,8 @@ static int ir_commit(uint32_t s)
             if (ota_fread(at, chk, m) || memcmp(chk, ir_stage + IR_HDR + o, m)) rc = 2;
         }
     }
+    ir_scan();                                               /* (v50: before the sound comes back: st_audio_hold) */
     st_audio_hold(0);
-    ir_scan();
     return rc;
 }
 /* OpenPocket Bass: IR_RENAME, as nm_rename (px_models.h): a slot (not a version 1) read back, renamed, written again */
@@ -209,11 +209,13 @@ static int ir_rename(uint32_t s, const char *name)
 {
     ir_hdr_t *h = (ir_hdr_t *)ir_stage;
     if (s >= PX_IR_N || !ir_cache[s].ok) return 1;
-    if (ota_fread(ir_addr(s), ir_stage, IR_HDR)) return 2;
-    if (!ir_hdr_ok(h) || h->ver < 2u || IR_HDR + h->n * 2u > IR_BYTES) return 1;
-    if (ir_flash_rw(s, ir_stage + IR_HDR, h->n * 2u, 0)) return 2;
-    nm_name_clean(h->name, name);
-    return ir_commit(s);
+    st_audio_hold(1);
+    int rc = ota_fread(ir_addr(s), ir_stage, IR_HDR) ? 2 : 0;
+    if (!rc && (!ir_hdr_ok(h) || h->ver < 2u || IR_HDR + h->n * 2u > IR_BYTES)) rc = 1;
+    if (!rc && ir_flash_rw(s, ir_stage + IR_HDR, h->n * 2u, 0)) rc = 2;
+    if (!rc) { nm_name_clean(h->name, name); rc = ir_commit(s); }
+    st_audio_hold(0);
+    return rc;
 }
 /* IR_ERASE: slot s emptied. 0 ok, 1 invalid, 2 flash */
 static int ir_erase(uint32_t s)
@@ -224,7 +226,7 @@ static int ir_erase(uint32_t s)
     st_audio_hold(1);
     if (fl_erase4k(ir_addr(s), &k)) rc = 2;
     if (!rc && ir_cache[s].lng && fl_erase4k(ir_addr(s + 1u), &k)) rc = 2;
+    ir_scan();                                               /* (v50: before the sound comes back: st_audio_hold) */
     st_audio_hold(0);
-    ir_scan();
     return rc;
 }

@@ -170,8 +170,14 @@ static void st_get(uint32_t k, px_preset_t *p)
 }
 
 /* audio off the flash: muted output, IRQ held, the second core between jobs */
+/* v50: also around every read through SPI (ota_fread): the flash is switched off for it, and CPU1 runs the sound from the
+ * flash. Up to v49 the slots were read again (nm_scan, ir_scan) just after the sound came back: with a capture on two cores
+ * CPU1 is always at work, and fetched its code from a flash that was off (a crash, now and then, on saving a capture).
+ * It nests (a rename reads the slot, then writes it). */
+static uint8_t st_held;
 static void st_audio_hold(int on)
 {
+    if (on ? st_held++ : --st_held) return;
     if (on) {
         a_mute = 1;
         for (int i = 0; i < 12; i++) { fm1_wdt_feed(); fm1_delay_ms(1); }   /* > 2 blocks: the DMA plays zeros */

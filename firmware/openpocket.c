@@ -308,7 +308,7 @@ static void fm1_fault(const fm1_crash_t *c)
 #define PH_DIR  (*(volatile uint32_t *)0x501C8u)
 #define ENC_MASK 0x3u      /* PC0=A, PC1=B */
 #ifndef OP_VERSION_NUM                  /* a test channel build (firmware/build.sh, OP_CHANNEL) sets its own number and tag */
-#define OP_VERSION_NUM "49"
+#define OP_VERSION_NUM "50"
 #endif
 #ifndef OP_TAG
 #define OP_TAG " BASS"                     /* OpenPocket Bass: shown at boot after the version */
@@ -769,6 +769,7 @@ static void app_main(void)
         ble_last = (ble_boot_t){ st != ST_OK || crashed, crashed, st, op_diag.blocks, op_diag.load, op_diag.peak, op_diag.nans, op_diag.c1,
                                  op_diag.loops, fm1_crash.vec, fm1_crash.pc, fm1_crash.rets, fm1_crash.dbg, fm1_crash.emu, fm1_crash.uptime_ms };
 #endif
+        if (cc) { ui_dg.crash = cc; ui_dg.cpc = fm1_crash.pc; ui_dg.crets = fm1_crash.rets; ui_dg.cvec = fm1_crash.vec; }   /* v50: the diagnostics page */
         op_diag.crash_seen = cc; op_diag.safe = (uint32_t)safe;
         op_diag.blocks = op_diag.load = op_diag.peak = op_diag.nans = op_diag.c1 = op_diag.loops = 0;
     }

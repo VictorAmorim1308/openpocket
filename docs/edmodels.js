@@ -4,16 +4,20 @@
 // everything here but how a file is read and sent.
 
 import { knob, isBipolar } from "./edknob.js";
-import { app, $, h, fill, icon, on, emit, slotName, say, task, sleep, confirmDialog, promptDialog, pickDialog, menu, plural, dropTarget, act, blk, typeOf } from "./edcore.js";
+import { app, $, h, fill, icon, on, emit, slotName, say, task, sleep, confirmDialog, promptDialog, pickDialog, slotDialog, menu, plural, dropTarget, act, blk, typeOf } from "./edcore.js";
 import { writeSlots, entry, selectPreset } from "./edpresets.js";
 import { parseNam, levelTrim, packModel, readDi } from "./pxnam.js";
 import { parseWav, prepareIr, packIr, irName } from "./pxir.js";
-import { Library, KINDS, slotRef, usage, retarget, renamePacked, cleanSlotName, pedalKey, planMove, indexKnob, presetSlot } from "./pxlib.js";
+import { Library, KINDS, slotRef, usage, retarget, renamePacked, cleanSlotName, pedalKey, planMove, indexKnob, presetSlot, newId } from "./pxlib.js";
 import { sendParam } from "./edsound.js";
 import { t3kReady, t3kSelect, t3kSignIn, t3kSignedIn, t3kSignOut, t3kTone, t3kModels, t3kDownload, t3kUser, t3kList, t3kA2Count, t3kLink, t3kPicture, T3K_LISTS } from "./pxt3k.js";
 
 let lib = null, namDi = null;
-const queue = { nam: [], ir: [] };                // what the last "add files" did, file by file
+// the files being auditioned (v49.1): nothing here is on the pedal yet. { id, file (its own name), state: "wait" | "work" |
+// "ready" | "err" | "saved", text, frac, made: { name, bytes, detail, source }, want (a slot, -1: any), lib (its library id) }
+const tray = { nam: [], ir: [] };
+const picked = { nam: new Set(), ir: new Set() };   // the library's files ticked, by id
+let trayN = 0;
 const libList = { nam: [], ir: [] };              // the library's entries, read again after each change
 const pedal = () => pedalKey(app.info && app.info.identity);
 
@@ -108,57 +112,57 @@ async function knownUse(kind) {
 }
 const presetNames = (list) => list.map((s) => `${slotName(s)} ${app.slots[s].name}`).join(", ");
 
-// files into the library, and onto the pedal while it has room (or into `into`, one file, replacing what is there)
-export function addFiles(kind, files, into = -1) {
-  const B = BANKS[kind], K = KINDS[kind];
-  queue[kind] = files.map((f) => ({ name: f.name, state: "wait", text: "Waiting" }));
-  render(kind);
-  return task(files.length === 1 ? `Adding ${files[0].name}` : `Adding ${files.length} ${K.things}`, async (progress) => {
-    let sent = 0, kept = 0, failed = 0;
+// every file, however it came (a button, a slot, a drop, TONE3000), waits here first: heard, named, then sent to a slot
+const stem = (f) => String(f || "").replace(/\.(nam|wav)$/i, "");
+function trayAdd(kind, file, more = {}) {
+  const it = { id: `f${++trayN}`, file, state: "wait", text: "Waiting", frac: 0, made: null, want: -1, lib: null, ...more };
+  tray[kind].push(it);
+  return it;
+}
+const showTray = (kind) => setTimeout(() => $(`${kind}tray`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 50);
+export async function openFiles(kind, files, into = -1) {
+  const B = BANKS[kind], items = files.map((f) => trayAdd(kind, f.name, { want: into }));
+  render(kind); showTray(kind);
+  const done = await task(files.length === 1 ? `Opening ${files[0].name}` : `Opening ${files.length} ${KINDS[kind].things}`, async (progress) => {
     for (const [i, f] of files.entries()) {
-      const q = queue[kind][i], step = (state, text, frac) => { Object.assign(q, { state, text, frac }); render(kind); progress((i + (frac || 0)) / files.length); };
+      const it = items[i];
       try {
-        step("work", kind === "nam" ? "Measuring its level" : "Reading", 0.05);
-        const made = await B.prepare(await B.read(f), f.name);
-        const e = await lib.add({ kind, name: made.name, bytes: made.bytes, detail: made.detail, source: { from: "file", file: f.name } });
-        const slot = into >= 0 ? into : freeSlot(kind);
-        if (slot < 0) { kept++; step("lib", "In the library: the pedal's slots are full", 1); continue; }
-        step("work", `Sending to ${tag(kind, slot)}`, 0.1);
-        await put(kind, slot, e, (x) => step("work", `Sending to ${tag(kind, slot)}`, 0.1 + 0.9 * x));
-        await B.reload();
-        sent++; step("done", `In ${tag(kind, slot)} as ${e.name}${made.detail ? ` (${made.detail})` : ""}`, 1);
-      } catch (err) { failed++; step("err", err.message.replace(/^./, (c) => c.toUpperCase()), 1); }
+        Object.assign(it, { state: "work", text: kind === "nam" ? "Measuring its level" : "Reading" }); render(kind);
+        it.made = { ...(await B.prepare(await B.read(f), f.name)), source: { from: "file", file: f.name } };
+        Object.assign(it, { state: "ready", text: "" });
+      } catch (err) { Object.assign(it, { state: "err", text: err.message.replace(/^./, (c) => c.toUpperCase()) }); }
+      progress((i + 1) / files.length); render(kind);
     }
-    await refreshAssets(kind);
-    const parts = [sent && `${plural(sent, K.thing)} on the pedal`, kept && `${kept} in the library only (no free slot)`, failed && `${failed} not added`].filter(Boolean);
-    return { text: `${parts.join(", ")}.${failed ? " The list says why." : ""}`, kind: failed && !sent && !kept ? "err" : failed ? "info" : "ok" };
+    const bad = items.filter((x) => x.state === "err").length, good = items.length - bad;
+    if (items.length === 1) return bad ? { text: `${files[0].name}: ${items[0].text}`, kind: "err" } : "";
+    return { text: `${good} ready to hear${bad ? `, ${bad} could not be opened: the list says why` : ""}.`, kind: !good ? "err" : bad ? "info" : "ok" };
   });
+  if (done === undefined) { for (const it of items) if (it.state === "wait" || it.state === "work") trayDrop(kind, it); return; }
+  if (items.length === 1 && items[0].state === "ready") await startTrial(kind, items[0]);      // (one file: heard at once)
 }
-function sendToPedal(kind, e) {
-  const slots = BANKS[kind].slots(), home = Number.isInteger(e.home) && slots[e.home] && !slots[e.home].used ? e.home : -1;
-  const slot = home >= 0 ? home : freeSlot(kind);
-  if (slot >= 0) return install(kind, e, slot);
-  return replaceWith(kind, e);
+async function trayDrop(kind, it) {
+  if (trial.item === it) await endTrial();
+  tray[kind] = tray[kind].filter((x) => x !== it);
+  render(kind);
 }
-async function replaceWith(kind, e) {
-  const K = KINDS[kind], use = await knownUse(kind);
-  if (!use) return;
-  const to = await pickDialog({
-    title: `Put ${e.name} in which slot?`, intro: `Every slot is taken: ${e.name} takes the place of the ${K.thing} you choose.`, searchable: false,
-    items: BANKS[kind].slots().filter((s) => !s.cont).map((s) => ({ value: s.slot, n: tag(kind, s.slot), name: s.used ? s.name : "Empty", tag: use.get(s.slot) ? plural(use.get(s.slot).length, "preset") : "" })),
-    consequence: (it) => {
-      const u = use.get(it.value) || [];
-      return { text: u.length ? `${plural(u.length, "preset")} (${presetNames(u)}) will play ${e.name} instead.` : "No saved preset uses this slot.", confirm: `Replace ${it.n}`, danger: true };
-    },
-  });
-  if (to !== null) await install(kind, e, to);
+async function trayClear(kind) {
+  const left = tray[kind].filter((x) => x.state === "ready" && !x.lib).length;
+  if (left > 1 && !(await confirmDialog({ title: "Close this list?", body: `${plural(left, "file")} not saved yet. Nothing on the pedal changes.`, confirm: "Close the list", danger: true }))) return;
+  if (trial.kind === kind) await endTrial();
+  tray[kind] = [];
+  render(kind);
 }
-function install(kind, e, slot) {
-  return task(`Sending ${e.name} to ${tag(kind, slot)}`, async (progress) => {
-    await put(kind, slot, e, progress);
-    await refreshAssets(kind);
-    return `${e.name} is in ${tag(kind, slot)}. Choose it in the ${KINDS[kind].block} block.`;
-  });
+async function keepAll(kind) {                                     // the ones left, into the library on this computer
+  const l = tray[kind].filter((x) => x.state === "ready" && !x.lib);
+  for (const it of l) { const e = await lib.add({ kind, name: it.made.name, bytes: it.made.bytes, detail: it.made.detail, source: it.made.source }); it.lib = e.id; }
+  if (trial.kind === kind) await endTrial();
+  tray[kind] = tray[kind].filter((x) => !l.includes(x));
+  await refreshAssets(kind, false);
+  say(`${plural(l.length, KINDS[kind].thing)} kept on this computer.`, "ok");
+}
+function trayFromLib(kind, e) {
+  return tray[kind].find((x) => x.lib === e.id && x.state === "ready") ||
+    trayAdd(kind, fileOf(e) || e.name, { state: "ready", text: "", want: Number.isInteger(e.home) ? e.home : -1, lib: e.id, made: { name: e.name, bytes: e.bytes, detail: e.detail, source: e.source } });
 }
 async function removeFromPedal(kind, s) {
   const K = KINDS[kind], use = await knownUse(kind);
@@ -172,7 +176,7 @@ async function removeFromPedal(kind, s) {
 }
 async function renameSlot(kind, s) {
   const e = app.held[kind].get(s.slot);
-  const name = await promptDialog({ title: `Rename ${s.name}`, label: "Name on the pedal (11 characters at most)", value: s.name, max: 11, hint: "The pedal shows this name in the block's settings. Presets keep using the slot." });
+  const name = await promptDialog({ title: `Rename ${s.name}`, label: "Name on the pedal (11 characters at most)", value: s.name, max: 11, file: fileOf(e), hint: "The pedal shows this name in the block's settings. Presets keep using the slot." });
   const nm = name === null ? "" : cleanSlotName(name);
   if (!nm || nm === s.name) return;
   await task(`Renaming ${s.name}`, async (progress) => {
@@ -220,24 +224,29 @@ async function moveSlot(kind, s) {
     return `${s.name} is in ${tag(kind, to)} now.${changes.length ? ` ${plural(changes.length, "preset")} updated to follow.` : ""}`;
   });
 }
-async function forget(kind, e) {
-  if (!(await confirmDialog({ title: `Delete ${e.name} from the library?`, body: "It is removed from this computer's library. What is on the pedal is not touched.", confirm: "Delete", danger: true }))) return;
-  await lib.remove(e.id);
+async function forget(kind, list) {
+  const one = list.length === 1;
+  if (!(await confirmDialog({ title: one ? `Delete ${list[0].name} from the library?` : `Delete ${list.length} files from the library?`,
+    body: h("div", {}, h("p", { text: "It is removed from this computer's library. What is on the pedal is not touched." }),
+      one ? null : h("ul", { class: "del-list" }, list.map((e) => h("li", {}, h("b", { text: e.name }), " ", h("span", { class: "dim", text: fileOf(e) }))))),
+    confirm: "Delete", danger: true }))) return;
+  for (const e of list) { await lib.remove(e.id); picked[kind].delete(e.id); for (const x of tray[kind]) if (x.lib === e.id) x.lib = null; }
   await refreshAssets(kind, false);
+  if (!one) say(`${list.length} files deleted from this computer.`, "ok");
 }
 function pickFile(kind, into = -1) {
   const inp = $(BANKS[kind].input);
   inp.multiple = into < 0;
   inp.value = "";
-  inp.onchange = () => { const f = [...inp.files]; if (f.length) addFiles(kind, f, into); };
+  inp.onchange = () => { const f = [...inp.files]; if (f.length) openFiles(kind, f, into); };
   inp.click();
 }
 
-// ---- OpenPocket Bass: a file tried on the pedal before it takes a slot (NAM_PREVIEW / IR_PREVIEW) ----
+// ---- OpenPocket Bass: a file heard on the pedal before it takes a slot (NAM_PREVIEW / IR_PREVIEW) ----
 // The file goes into the pedal's staging buffer and plays as if slot `slot` held it: the sound's AMP (or CAB) points
 // there and is switched on, its tone settings work as usual. Saved: written into the slot chosen, under the name typed.
 // Dropped: the slot plays what it really holds again, and the block is put back as it was.
-const trial = { kind: null, made: null, file: "", name: "", slot: -1, prev: null, live: false, old: false, busy: false };
+const trial = { kind: null, item: null, slot: -1, prev: null, live: false };
 const TRY_SET = { nam: [1, 2, 3, 4, "level"], ir: [1, 2, 3, 4] };   // the settings shown while trying (k, or the AMP's LEVEL)
 const SFX = 3;                                                    // (the AMP's LEVEL lives in the SFX block's 1st setting)
 async function pointAt(kind, slot) {                              // the sound plays slot `slot` in its block, switched on
@@ -250,44 +259,27 @@ async function pointAt(kind, slot) {                              // the sound p
   app.st = await app.ed.state();
   emit("state", {});
 }
-function pickTrial(kind, slot = -1) {
-  const inp = $(BANKS[kind].input);
-  inp.multiple = false;
-  inp.value = "";
-  inp.onchange = () => { const f = inp.files[0]; if (f) startTrial(kind, f, slot); };
-  inp.click();
-}
-// `src`: a File, or a library entry's { name, bytes, detail, source, id }
-async function startTrial(kind, src, slot = -1) {
+async function startTrial(kind, it) {
   if (trial.kind) await endTrial();
   const B = BANKS[kind], K = KINDS[kind], ref = app.refs[kind];
-  return task(`Loading ${src.name} to try`, async (progress) => {
-    const made = src instanceof Blob ? { ...(await B.prepare(await B.read(src), src.name)), source: { from: "file", file: src.name } } : src;
-    progress(0.1);
-    await B.stage(made.bytes, (x) => progress(0.1 + 0.8 * x));
-    const to = slot >= 0 ? slot : freeSlot(kind) >= 0 ? freeSlot(kind) : 0;
+  return task(`Loading ${stem(it.file)} to hear`, async (progress) => {
+    await B.stage(it.made.bytes, (x) => progress(0.9 * x));
+    const free = freeSlot(kind), to = it.want >= 0 ? it.want : free >= 0 ? free : 0;
     const p = app.st.preset;
-    Object.assign(trial, { kind, made, file: src.name, name: made.name, slot: to, live: false, old: false, busy: false,
+    Object.assign(trial, { kind, item: it, slot: to, live: false,
       prev: { knob: p.p[ref.b][0], on: !!p.on[ref.b], type: p.type[ref.b], level: p.p[SFX][0] } });
     const rc = await B.preview(to);
     if (rc === 0) { trial.live = true; await pointAt(kind, to); }
-    else if (rc === null) trial.old = true;
-    else throw new Error(`the pedal refused the ${K.thing}`);
-    progress(1);
+    else { trial.kind = trial.item = null; if (rc !== null) throw new Error(`the pedal refused the ${K.thing}`); it.old = true; }
     render(kind);
-    setTimeout(() => $(`${kind}trial`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 50);
-    return trial.live ? `${made.name} plays on the pedal now. Try it, then save it or drop it.` : `${made.name} is ready to save (this firmware cannot play it before).`;
+    showTray(kind);
+    return it.old ? { text: "This pedal's firmware cannot play a file before it is saved. Update it from the installer to try files first.", kind: "info" } : `${stem(it.file)} plays on the pedal now.`;
   });
-}
-async function trialSlot(kind, slot) {                            // another slot chosen: the preview moves there
-  trial.slot = slot;
-  if (trial.live) await act(async () => { await BANKS[kind].preview(slot); await pointAt(kind, slot); });
-  render(kind);
 }
 async function endTrial(restore = true) {                         // dropped: the slot and the block as they were
   const kind = trial.kind, ref = kind && app.refs[kind], prev = trial.prev;
   if (!kind) return;
-  trial.kind = null;
+  trial.kind = trial.item = null;
   try {
     if (trial.live) await BANKS[kind].preview(null);
     if (restore && ref && prev && app.ed) {
@@ -297,32 +289,52 @@ async function endTrial(restore = true) {                         // dropped: th
       app.st = await app.ed.state(); emit("state", {});
     }
   } catch (_) { }
+  trial.live = false;
   render(kind);
 }
-async function saveTrial(kind) {
-  const B = BANKS[kind], K = KINDS[kind], slot = trial.slot, nm = cleanSlotName(trial.name) || trial.made.name;
-  const slots = B.slots(), over = slots[slot] && slots[slot].used ? slots[slot].name : "";
-  if (over) {
-    const use = await knownUse(kind), u = (use && use.get(slot)) || [];
-    if (!(await confirmDialog({ title: `Replace ${over} in ${tag(kind, slot)}?`, confirm: `Replace ${tag(kind, slot)}`, danger: true,
-      body: h("p", { text: u.length ? `${plural(u.length, "preset")} (${presetNames(u)}) will play ${nm} instead.` : `${over} leaves the pedal. No saved preset uses it.` }) }))) return;
-  }
+// the slot and the name, asked with the file's own name in sight; then written
+async function saveItem(kind, it) {
+  const B = BANKS[kind], K = KINDS[kind], live = trial.item === it && trial.live;
+  const slots = B.slots(), use = await knownUse(kind);
+  if (!use) return;
+  const free = freeSlot(kind), first = it.want >= 0 && !(slots[it.want] || {}).cont && (it.lib === null || !slots[it.want].used) ? it.want : free >= 0 ? free : 0;
+  const ans = await slotDialog({
+    title: `Save this ${K.thing} to the pedal`, file: it.file, name: it.made.name, max: 11, slot: first,
+    slots: slots.filter((s) => !s.cont).map((s) => ({ value: s.slot, text: `${tag(kind, s.slot)}  ${s.used ? `${s.name} (replace)` : "empty"}` })),
+    note: (slot, nm) => {
+      const s = slots[slot], u = use.get(slot) || [];
+      return { danger: !!s.used, confirm: s.used ? `Replace ${tag(kind, slot)}` : `Save in ${tag(kind, slot)}`,
+        text: u.length ? `${plural(u.length, "preset")} (${presetNames(u)}) will play ${nm} instead.` : s.used ? `${s.name} leaves the pedal. No saved preset uses it.` : "" };
+    },
+  });
+  if (!ans) return;
+  const slot = ans.slot, nm = cleanSlotName(ans.name) || it.made.name;
+  if (trial.kind && !live) await endTrial();                       // (the pedal has one staging buffer)
   await task(`Saving ${nm} in ${tag(kind, slot)}`, async (progress) => {
-    let bytes = trial.made.bytes;
-    if (nm !== trial.made.name) { bytes = renamePacked(bytes, nm); await B.stage(bytes, () => { }, [0]); }   // (the header only)
-    progress(0.3);
-    const rc = await B.commit(slot, bytes);
+    const bytes = nm === it.made.name ? it.made.bytes : renamePacked(it.made.bytes, nm);
+    if (live) {
+      if (bytes !== it.made.bytes) await B.stage(bytes, () => { }, [0]);   // (already there: the header only)
+      progress(0.3);
+    }
+    const rc = live ? await B.commit(slot, bytes) : await B.upload(slot, bytes, (x) => progress(0.9 * x));
     if (rc) throw new Error(rc === 2 ? "the pedal could not write its memory" : `the pedal refused the ${K.thing}`);
-    const e = trial.made.id ? await lib.put({ ...(await lib.get(trial.made.id)), name: nm, bytes })
-      : await lib.add({ kind, name: nm, bytes, detail: trial.made.detail, source: trial.made.source || { from: "file", file: trial.file } });
+    let e = it.lib && await lib.get(it.lib);
+    if (!e) e = await lib.add({ kind, name: nm, bytes, detail: it.made.detail, source: it.made.source });
+    if (e.name !== nm || (e.source || {}).file !== (it.made.source || {}).file) {   // (the same data under another name: a copy of its own if another slot plays it)
+      const other = [...app.held[kind]].some(([s, x]) => s !== slot && x.id === e.id);
+      e = await lib.put({ ...e, name: nm, bytes, source: it.made.source, ...(other ? { id: newId(), added: Date.now() } : {}) });
+    }
     lib.setLink(pedal(), kind, slot, e.id);
-    trial.kind = null; trial.live = false;
+    if (live) { trial.kind = trial.item = null; trial.live = false; await B.preview(null); }
+    Object.assign(it, { state: "saved", text: `In ${tag(kind, slot)} as ${nm}` });
     await B.reload();
-    await pointAt(kind, slot);
+    if (live) await pointAt(kind, slot);
+    if (!tray[kind].some((x) => x.state !== "saved")) tray[kind] = [];        // (nothing left to hear)
     await refreshAssets(kind);
     progress(1);
-    return `${nm} is in ${tag(kind, slot)}. The sound playing now uses it: save the preset to keep it that way.`;
+    return live ? `${nm} is in ${tag(kind, slot)}. The sound playing now uses it: save the preset to keep it that way.` : `${nm} is in ${tag(kind, slot)}. Choose it in the ${K.block} block.`;
   });
+  render(kind);
 }
 function trialControls(kind) {
   const ref = app.refs[kind];
@@ -339,25 +351,28 @@ function trialControls(kind) {
     return h("div", { class: "prm kn" }, h("label", { for: id, text: param.name }), knob(ctl, { bipolar: lv || isBipolar(param) }), h("div", { class: "kv" }, out));
   }));
 }
-function trialPanel(kind) {
-  const B = BANKS[kind], slots = B.slots(), max = 11;
-  const name = h("input", { id: `${kind}trialname`, value: trial.name, maxlength: max, spellcheck: false, autocomplete: "off", "aria-label": "Name on the pedal",
-    oninput: () => { trial.name = name.value; count.textContent = `${cleanSlotName(name.value).length}/${max}`; } });
-  const count = h("span", { class: "trial-count", text: `${cleanSlotName(trial.name).length}/${max}` });
-  const sel = h("select", { id: `${kind}trialslot`, "aria-label": "Save into", onchange: () => trialSlot(kind, +sel.value) },
-    slots.filter((s) => !s.cont).map((s) => h("option", { value: s.slot, text: `${tag(kind, s.slot)}  ${s.used ? `${s.name} (replace)` : "empty"}` })));
-  sel.value = String(trial.slot);
-  return h("div", { class: `trial${trial.live ? " live" : ""}`, id: `${kind}trial` },
-    h("div", { class: "trial-h" },
-      h("span", { class: "trial-dot", "aria-hidden": "true" }),
-      h("div", { class: "trial-t" }, h("span", { class: "trial-s", text: trial.live ? "Playing on the pedal" : "Ready to save" }), h("b", { text: trial.made.name, title: trial.file })),
-      h("button", { type: "button", class: "btn icon small", id: `${kind}trialdrop`, "aria-label": "Drop it", title: "Drop it", onclick: () => endTrial() }, icon("x"))),
-    trial.live ? null : h("p", { class: "dim small" }, "This pedal's firmware cannot play a file before it is saved. ", h("a", { href: "./", text: "Update it from the installer" }), "."),
-    trialControls(kind),
-    h("div", { class: "trial-f" },
-      h("label", { class: "trial-name" }, name, count),
-      sel,
-      h("button", { type: "button", class: "btn primary", id: `${kind}trialsave`, onclick: () => saveTrial(kind) }, "Save to the pedal")));
+function trayRow(kind, it) {
+  const live = trial.item === it && trial.live, ready = it.state === "ready";
+  return h("div", { class: `tr ${it.state}${live ? " live" : ""}`, "data-f": it.id },
+    ready ? h("button", { type: "button", class: `btn icon hear${live ? " on" : ""}`, "aria-pressed": String(live), "aria-label": live ? `Stop ${stem(it.file)}` : `Hear ${stem(it.file)}`, title: live ? "Stop" : "Hear it on the pedal",
+      onclick: () => (live ? endTrial() : startTrial(kind, it)) }, icon(live ? "stop" : "play"))
+      : h("span", { class: "tr-i", "aria-hidden": "true" }, it.state === "saved" ? icon("check") : it.state === "err" ? icon("alert") : null),
+    h("div", { class: "tr-t" },
+      h("b", { class: "tr-n", text: stem(it.file) }),
+      h("span", { class: "tr-s", text: live ? "Playing on the pedal" : it.text || (it.made && it.made.detail) || "" }),
+      it.state === "work" ? h("span", { class: "q-p" }, h("i", { style: "width:40%" })) : null),
+    ready ? h("button", { type: "button", class: `btn small${live ? " primary" : ""} tr-save`, onclick: () => saveItem(kind, it) }, "Save to the pedal…") : null,
+    it.state !== "wait" && it.state !== "work" ? h("button", { type: "button", class: "btn icon small tr-x", "aria-label": `Take ${stem(it.file)} off the list`, title: "Take it off the list", onclick: () => trayDrop(kind, it) }, icon("x")) : null,
+    live ? trialControls(kind) : null);
+}
+function trayPanel(kind) {
+  const l = tray[kind], left = l.filter((x) => x.state === "ready" && !x.lib).length, idle = l.every((x) => x.state !== "wait" && x.state !== "work");
+  return h("div", { class: "tray", id: `${kind}tray` },
+    h("div", { class: "tray-h" },
+      h("div", {}, h("h3", { text: "Hear before saving" }), h("p", { class: "dim", text: "Play your bass and compare. A file only goes to a slot when you save it." })),
+      idle ? h("button", { type: "button", class: "btn icon small", id: `${kind}trayclose`, "aria-label": "Close the list", title: "Close the list", onclick: () => trayClear(kind) }, icon("x")) : null),
+    h("div", { class: "tray-l" }, l.map((it) => trayRow(kind, it))),
+    left > 1 && idle ? h("div", { class: "tray-f" }, h("button", { type: "button", class: "btn small", id: `${kind}keep`, onclick: () => keepAll(kind) }, "Keep them on this computer for later")) : null);
 }
 
 // ---- a kind's card ----
@@ -365,7 +380,12 @@ function sourceLine(e) {
   if (!e) return null;                            // (what the pedal holds is enough: its file is not needed)
   const s = e.source || {};
   if (s.from === "tone3000") return h("span", { class: "meta" }, h("span", { class: "t3k-mark", text: "T3K" }), ` ${s.title}${s.creator ? ` by ${s.creator}` : ""}`);
-  return h("span", { class: "meta dim", text: [s.file, e.detail].filter(Boolean).join(" · ") });
+  return h("span", { class: "meta dim", text: stem(s.file) || e.detail || "" });
+}
+// the name the file had when it was loaded
+function fileOf(e) {
+  const s = (e && e.source) || {};
+  return s.from === "tone3000" ? [s.model, s.title].filter((x, i, a) => x && a.indexOf(x) === i).join(" · ") : s.file || "";
 }
 function usageChip(kind, slot, use) {
   if (app.bank.filter(Boolean).length < app.slots.length) return h("span", { class: "chip dim", text: "…" , title: "Reading the presets" });
@@ -380,17 +400,18 @@ function slotCell(kind, s, use, e) {
   if (s.cont) return h("div", { class: "cell full cont", "data-slot": s.slot, title: "The long IR before it takes this slot too" }, h("span", { class: "n", text: tag(kind, s.slot) }), h("span", { class: "nm dim", text: s.name }));
   if (!s.used) return h("button", { type: "button", class: `cell empty${u.length ? " need" : ""}`, "data-slot": s.slot,
     title: u.length ? `${plural(u.length, "preset")} (${presetNames(u)}) wait for this slot. Load a file into ${tag(kind, s.slot)}.` : `Load a file into ${tag(kind, s.slot)}`,
-    "aria-label": `Load a file into ${tag(kind, s.slot)}`, onclick: () => pickTrial(kind, s.slot) },
+    "aria-label": `Load a file into ${tag(kind, s.slot)}`, onclick: () => pickFile(kind, s.slot) },
     h("span", { class: "n", text: tag(kind, s.slot) }), icon("plus"));
   const src = e && e.source ? (e.source.from === "tone3000" ? `TONE3000: ${e.source.title}${e.source.creator ? ` by ${e.source.creator}` : ""}` : [e.source.file, e.detail].filter(Boolean).join(", ")) : "";
   return h("div", { class: "cell full", "data-slot": s.slot, title: src || null },
     h("span", { class: "n", text: tag(kind, s.slot) }),
     h("b", { class: "nm", text: s.name }),
+    e && fileOf(e) ? h("span", { class: "fn", text: stem(fileOf(e)) }) : null,
     usageChip(kind, s.slot, use),
     h("button", { type: "button", class: "btn icon small", "aria-label": `Actions for ${tag(kind, s.slot)} ${s.name}`, "aria-haspopup": "menu", onclick: (ev) => menu(ev.currentTarget, [
       { label: "Rename…", run: () => renameSlot(kind, s) },
       { label: "Move to another slot…", run: () => moveSlot(kind, s), disabled: !e, why: "Not in this browser's library: load its file again to move it." },
-      { label: "Replace with a file…", run: () => pickTrial(kind, s.slot) },
+      { label: "Replace with a file…", run: () => pickFile(kind, s.slot) },
       "-",
       { label: "Remove from the pedal", run: () => removeFromPedal(kind, s), danger: true },
     ]) }, icon("more")));
@@ -417,14 +438,9 @@ function render(kind) {
       h("button", { type: "button", class: `btn icon small help${help[kind] ? " on" : ""}`, "aria-expanded": String(help[kind]), "aria-label": "About these files", title: "About these files",
         onclick: () => { help[kind] = !help[kind]; render(kind); } }, "?"),
       h("span", { class: "grow" }),
-      h("button", { type: "button", class: "btn small", id: `${kind}add`, title: `Several ${B.files} straight into the free slots, without trying them`, onclick: () => pickFile(kind) }, "Add several"),
-      h("button", { type: "button", class: "btn small primary", id: `${kind}try`, onclick: () => pickTrial(kind) }, icon("plus"), " Try a file")),
+      h("button", { type: "button", class: "btn small primary", id: `${kind}add`, title: `One or several ${B.files}`, onclick: () => pickFile(kind) }, icon("plus"), " Load files")),
     help[kind] ? h("p", { class: "lead dim", text: B.lead }) : null,
-    trial.kind === kind ? trialPanel(kind) : null,
-    queue[kind].length ? h("div", { class: "queue", "aria-live": "polite" },
-      queue[kind].map((q) => h("div", { class: `q ${q.state}` }, h("span", { class: "q-n", text: q.name }), h("span", { class: "q-t", text: q.text }),
-        q.state === "work" && h("span", { class: "q-p" }, h("i", { style: `width:${Math.round((q.frac || 0) * 100)}%` })))),
-      queue[kind].every((q) => q.state !== "wait" && q.state !== "work") && h("button", { type: "button", class: "btn small", text: "Clear this list", onclick: () => { queue[kind] = []; render(kind); } })) : null,
+    tray[kind].length ? trayPanel(kind) : null,
     h("div", { class: "cells", id: `${kind}list` },
       slots.map((s) => slotCell(kind, s, use, held.get(s.slot))),
       waiting.length ? h("p", { class: "warn small" }, icon("alert"),
@@ -434,18 +450,32 @@ function render(kind) {
     el.append(h("details", { class: "factory" }, h("summary", { text: `${fact.length} factory models` }),
       h("div", { class: "fact" }, fact.map((m) => h("span", { text: m.name }))), h("p", { class: "dim", text: "Built into the firmware: they need no slot and cannot be changed." })));
   }
-  if (rest.length) el.append(h("div", { class: "libbox" },
-    h("h3", { text: "Saved on this computer, not on the pedal" }),
-    h("div", { class: "slots lib", id: `${kind}lib` }, rest.map((e) => h("div", { class: "srow" },
-      h("span", { class: "nm" }, h("b", { text: e.name }), sourceLine(e)),
-      h("button", { type: "button", class: "btn small", text: "Try", title: "Hear it on the pedal before it takes a slot", onclick: () => startTrial(kind, { name: e.name, bytes: e.bytes, detail: e.detail, source: e.source, id: e.id }) }),
-      h("button", { type: "button", class: "btn small", text: "Send to the pedal", onclick: () => sendToPedal(kind, e) }),
-      h("button", { type: "button", class: "btn icon small", "aria-label": `Delete ${e.name} from the library`, onclick: () => forget(kind, e) }, icon("x")))))));
+  const pk = picked[kind];
+  for (const id of [...pk]) if (!rest.some((e) => e.id === id)) pk.delete(id);
+  if (rest.length) {
+    const all = h("input", { type: "checkbox", id: `${kind}all`, onchange: () => { pk.clear(); if (all.checked) for (const e of rest) pk.add(e.id); render(kind); } });
+    all.checked = pk.size === rest.length; all.indeterminate = pk.size > 0 && pk.size < rest.length;
+    el.append(h("div", { class: "libbox" },
+      h("div", { class: "lib-h" },
+        h("h3", { text: "Saved on this computer, not on the pedal" }),
+        h("label", { class: "ck" }, all, h("span", { text: "Select all" })),
+        h("button", { type: "button", class: "btn small danger", id: `${kind}del`, disabled: !pk.size, onclick: () => forget(kind, rest.filter((e) => pk.has(e.id))) }, pk.size ? `Delete selected (${pk.size})` : "Delete selected")),
+      h("div", { class: "slots lib", id: `${kind}lib` }, rest.map((e) => {
+        const ck = h("input", { type: "checkbox", "aria-label": `Select ${e.name}`, onchange: () => { if (ck.checked) pk.add(e.id); else pk.delete(e.id); render(kind); } });
+        ck.checked = pk.has(e.id);
+        return h("div", { class: `srow${ck.checked ? " on" : ""}` },
+          h("label", { class: "ck solo" }, ck),
+          h("span", { class: "nm" }, h("b", { text: e.name }), sourceLine(e)),
+          h("button", { type: "button", class: "btn small", text: "Hear", title: "Hear it on the pedal before it takes a slot", onclick: () => startTrial(kind, trayFromLib(kind, e)) }),
+          h("button", { type: "button", class: "btn small", text: "Save to the pedal…", onclick: async () => { const it = trayFromLib(kind, e); await saveItem(kind, it); if (it.state === "ready" && trial.item !== it) trayDrop(kind, it); } }),
+          h("button", { type: "button", class: "btn icon small", "aria-label": `Delete ${e.name} from the library`, onclick: () => forget(kind, [e]) }, icon("x")));
+      }))));
+  }
   else el.append(h("div", { class: "slots lib", id: `${kind}lib`, hidden: true }));
 }
 
 // ---- TONE3000 ----
-const t3k = { busy: false, user: null, tab: "favorited", lists: {}, error: "", tone: null, models: null, into: "free" };
+const t3k = { busy: false, user: null, tab: "favorited", lists: {}, error: "", tone: null, models: null };
 const gearText = (t) => [t.gear, t.format].filter(Boolean).join(" · ").toUpperCase();
 const creator = (u) => (u ? u.display_name || u.username || "" : "");
 const logo = () => h("span", { class: "t3k-logo", role: "img", "aria-label": "TONE3000", text: "TONE3000" });
@@ -484,34 +514,25 @@ async function openTone(tone) {
   } catch (e) { t3k.error = e.message; t3k.models = []; }
   renderT3k();
 }
-// a model of the open tone: downloaded, measured, kept in the library, sent to the slot chosen
-function getModels(models) {
-  const tone = t3k.tone, into = t3k.into;
-  return task(models.length === 1 ? `Getting ${models[0].name || "the capture"} from TONE3000` : `Getting ${models.length} captures from TONE3000`, async (progress) => {
-    let sent = 0, kept = 0;
-    const taken = new Set();
+// a model of the open tone: downloaded, measured, then it waits with the other files to be heard (nothing on the pedal yet)
+async function getModels(models) {
+  const tone = t3k.tone, items = [];
+  const done = await task(models.length === 1 ? `Getting ${models[0].name || "the capture"} from TONE3000` : `Getting ${models.length} captures from TONE3000`, async (progress) => {
     for (const [i, m] of models.entries()) {
-      const part = (x, text) => progress((i + x) / models.length, text);
-      part(0.05, `Downloading ${m.name || "the capture"}…`);
-      const text = await t3kDownload(m);
-      part(0.2, `Measuring the level of ${m.name || "the capture"}…`);
-      const made = await BANKS.nam.prepare(text, `${m.name || tone.title || "MODEL"}.nam`);
-      const u = tone.user || {};
-      const e = await lib.add({ kind: "nam", name: made.name, bytes: made.bytes, detail: made.detail,
-        source: { from: "tone3000", toneId: tone.id, title: tone.title || "Tone", creator: creator(u), creatorUrl: u.url || "", url: tone.url || "", gear: tone.gear || "", format: tone.format || "", image: (tone.images || [])[0] || "", model: m.name || "" } });
-      const slot = into === "lib" ? -1 : into === "free" || models.length > 1 ? freeSlot("nam", taken) : +into;
-      if (slot < 0) { kept++; continue; }
-      taken.add(slot);
-      await put("nam", slot, e, (x) => part(0.3 + 0.7 * x, `Sending ${e.name} to ${tag("nam", slot)}…`));
-      await BANKS.nam.reload();
-      sent++;
+      const nm = m.name || tone.title || "MODEL";
+      progress(i / models.length, `Downloading ${nm}…`);
+      const text = await t3kDownload(m), u = tone.user || {};
+      progress((i + 0.6) / models.length, `Measuring the level of ${nm}…`);
+      const made = await BANKS.nam.prepare(text, `${nm}.nam`);
+      made.source = { from: "tone3000", toneId: tone.id, title: tone.title || "Tone", creator: creator(u), creatorUrl: u.url || "", url: tone.url || "", gear: tone.gear || "", format: tone.format || "", image: (tone.images || [])[0] || "", model: m.name || "" };
+      items.push(trayAdd("nam", nm, { state: "ready", text: "", made }));
+      render("nam");
     }
-    await refreshAssets("nam");
-    t3k.into = "free";
-    renderT3k();
-    const parts = [sent && `${plural(sent, "capture")} on the pedal`, kept && `${plural(kept, "capture")} in the library${into === "lib" ? "" : " only: the pedal's slots are full"}`].filter(Boolean);
-    return `${parts.join(", ")}. Choose ${sent === 1 ? "it" : "one"} in the AMP block: type NAM, MODEL.`;
+    return models.length === 1 ? "" : `${models.length} ready to hear.`;
   });
+  if (!items.length) return;
+  showTray("nam");
+  if (done !== undefined && items.length === 1) await startTrial("nam", items[0]);
 }
 function toneRow(t) {
   const n = t3kA2Count(t), u = t.user || {};
@@ -525,12 +546,6 @@ function toneRow(t) {
 }
 function toneDetail() {
   const t = t3k.tone, u = t.user || {}, models = t3k.models;
-  const slots = app.nam ? BANKS.nam.slots() : [], free = freeSlot("nam");
-  const into = h("select", { id: "t3kinto", "aria-label": "Where the capture goes", onchange: () => { t3k.into = into.value; } },
-    h("option", { value: "free", text: free >= 0 ? `Next free slot (${tag("nam", free)})` : "Library only (every slot is taken)" }),
-    slots.filter((s) => s.used).map((s) => h("option", { value: s.slot, text: `${tag("nam", s.slot)} ${s.name}: replace` })),
-    h("option", { value: "lib", text: "Library only, not the pedal" }));
-  into.value = [...into.options].some((o) => o.value === String(t3k.into)) ? t3k.into : "free";
   return h("div", { class: "tone-d", id: "t3kcard" },
     h("button", { type: "button", class: "btn small back", onclick: () => loadList(t3k.tab) }, icon("left"), ` ${T3K_LISTS.find((l) => l.id === t3k.tab).label}`),
     h("div", { class: "tone-h" },
@@ -543,10 +558,9 @@ function toneDetail() {
     models === null ? h("p", { class: "dim", text: "Reading its captures…" })
       : !models.length ? h("p", { class: "warn" }, icon("alert"), " This tone has no A2 capture, and the pedal plays A2 only. Choose another tone.")
       : h("div", { class: "tone-m" },
-        h("label", { class: "into" }, h("span", { text: "Into" }), into),
         models.map((m) => h("div", { class: "mrow" }, h("span", { class: "nm", text: m.name || `Capture ${m.id}` }), m.size && h("span", { class: "chip dim", text: m.size }),
           h("button", { type: "button", class: "btn small primary", text: "Get", "aria-label": `Get ${m.name || "this capture"}`, onclick: () => getModels([m]) }))),
-        models.length > 1 && h("button", { type: "button", class: "btn small", text: `Get all ${models.length} into free slots`, onclick: () => { t3k.into = "free"; getModels(models); } })),
+        models.length > 1 && h("button", { type: "button", class: "btn small", text: `Get all ${models.length} to hear`, onclick: () => getModels(models) })),
     t3kLink(t.url) && h("a", { class: "ext", href: t3kLink(t.url), target: "_blank", rel: "noopener" }, "Open on TONE3000 ", icon("ext")));
 }
 function renderT3k() {
@@ -584,7 +598,7 @@ export async function initModels() {
   lib = await Library.open();
   on("assets", (kind) => { render(kind); if (kind === "nam") renderT3k(); });
   on("bank", () => { if (app.conn === "ready") for (const k of ["nam", "ir"]) if (has(k)) render(k); });
-  on("conn", () => { if (app.conn !== "ready") { queue.nam = []; queue.ir = []; trial.kind = null; trial.live = false; } for (const k of ["nam", "ir"]) render(k); renderT3k(); });
-  on("state", () => { if (trial.kind && trial.live && app.view === "models") { const el = $(`${trial.kind}trial`)?.querySelector(".trial-ctl"); if (el && !el.contains(document.activeElement)) render(trial.kind); } });
-  for (const k of ["nam", "ir"]) dropTarget($(k), BANKS[k].accept, (files) => { if (has(k)) addFiles(k, files); });
+  on("conn", () => { if (app.conn !== "ready") { trial.kind = trial.item = null; trial.live = false; } for (const k of ["nam", "ir"]) render(k); renderT3k(); });
+  on("state", () => { if (trial.kind && trial.live && app.view === "models") { const el = $(`${trial.kind}tray`)?.querySelector(".trial-ctl"); if (el && !el.contains(document.activeElement)) render(trial.kind); } });
+  for (const k of ["nam", "ir"]) dropTarget($(k), BANKS[k].accept, (files) => { if (has(k)) openFiles(k, files); });
 }
