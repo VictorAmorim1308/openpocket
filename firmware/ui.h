@@ -232,6 +232,7 @@ static struct {                        /* the main loop's last DSP figures, for 
     uint32_t load, peak, cl[2];        /* the load (the peak while bypassed), the peak since the preset, each core's (layer split) */
     uint8_t cores, split, guard, late, bypass;   /* cores: 0 C0, 1 C1, 2 both ("2C"); guard: the safety bypass's limit, % */
     uint32_t hz;                       /* v48: the audio rate found at the start */
+    uint32_t c1why, c1pc, c1rets, c1emu, c1stk;   /* v51: why the second core stopped (FM1_CPU1_*, 0: it runs), where, its stack's use */
     uint32_t crash, cpc, crets, cvec;  /* v50: the last crash since the pedal was last without power (0: none): page 2 */
 } ui_dg = {.guard = 85};
 static void ui_load_text(char *c, uint32_t l, int safe, int bypass, int late)
@@ -1891,7 +1892,7 @@ static void diag_power(void)           /* page 2: the input levels, the output's
         if (usb) b_str(b, "USB"); else if (pct >= 0) { b_num(b, (uint32_t)pct); b_str(b, "%"); } else b_str(b, "--");
         ft_box(158, 160, 74, b, &FT_SM, c, UI_BG, 2);
     }
-    h = dg_mix(dg_mix(2166136261u, (uint32_t)bat_raw[0]), (uint32_t)bat_raw[1]);
+    h = dg_mix(dg_mix(dg_mix(dg_mix(2166136261u, (uint32_t)bat_raw[0]), (uint32_t)bat_raw[1]), ui_dg.c1why), ui_dg.c1stk);
     if (dg_changed(3, h)) {                                  /* the battery's raw reading (PC9) and the status bit beside it */
         int i = 0; b[0] = 0; b_str(b, "RAW  C9 "); while (b[i]) i++;
         i += r_str(b + i, bat_raw[0]); b[i] = 0; b_str(b, "  CH "); while (b[i]) i++; i += r_str(b + i, bat_raw[1]); b[i] = 0;
@@ -1903,7 +1904,16 @@ static void diag_power(void)           /* page 2: the input levels, the output's
             for (int k = 0; k < 2; k++) { b[i++] = ' '; for (int s = 28; s >= 0; s -= 4) b[i++] = X[(k ? ui_dg.crets : ui_dg.cpc) >> s & 15u]; }
             b[i] = 0;
         }
+        if (ui_dg.c1why) {                                   /* v51: "C2 4 0201A1B4 01C63C10 E8": the second core's */
+            static const char X[] = "0123456789ABCDEF";
+            b[0] = 0; b_str(b, "C2 "); b_num(b, ui_dg.c1why); i = 0; while (b[i]) i++;
+            for (int k = 0; k < 2; k++) { b[i++] = ' '; for (int s = 28; s >= 0; s -= 4) b[i++] = X[(k ? ui_dg.c1rets : ui_dg.c1pc) >> s & 15u]; }
+            b[i++] = ' '; b[i++] = 'E'; for (int s = 4; s >= 0; s -= 4) b[i++] = X[ui_dg.c1emu >> s & 15u];
+            b[i] = 0;
+        }
         ft_box(DG_X, 205, DG_W, b, &FT_SM, RED, UI_BG, 0);
+        b[0] = 0; b_str(b, "C2 STACK "); b_num(b, ui_dg.c1stk);
+        ft_box(132, 138, 104, b, &FT_SM, UI_DIM, UI_BG, 2);
     }
 }
 static void diag_frame(void)           /* the page's fixed parts */
@@ -1922,7 +1932,7 @@ static void diag_frame(void)           /* the page's fixed parts */
     if (dg_page) {
         ft_box(DG_X, 36, DG_W, "INPUT (DB BELOW FULL SCALE)", &FT_SM, UI_DIM, UI_BG, 0);
         ft_box(DG_X, 94, DG_W, "OUTPUT", &FT_SM, UI_DIM, UI_BG, 0);
-        ft_box(DG_X, 138, DG_W, "BATTERY", &FT_SM, UI_DIM, UI_BG, 0);
+        ft_box(DG_X, 138, 110, "BATTERY", &FT_SM, UI_DIM, UI_BG, 0);
     }
     lcd_rect(0, F_Y, 240, 240u - F_Y, UI_PANEL);
     ft_box(0, F_Y + 3u, 240, dg_page ? "KNOB: PAGE 1   PHOTO BOTH PAGES" : "KNOB: PAGE 2   PHOTO BOTH PAGES", &FT_SM, UI_DIM, UI_PANEL, 1);
