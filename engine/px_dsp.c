@@ -3439,6 +3439,23 @@ static __attribute__((noinline)) void syn_organ_run(px_engine *e, int organ, flo
     }
     e->dn = ((n0 - 1) & 1) ? 1e-15f : -1e-15f;
 }
+#if !PX_RUNS
+/* the shifters sample by sample (without the runs: pitch_run); a function of its own: inside px_engine_part JieLi's compiler
+ * took a detour through doubles, which the pedal's code has not */
+static __attribute__((noinline)) float pitch_one(px_engine *e, int whammy, float x)
+{
+    e->ps_buf[e->ps_w] = x;
+    if (whammy) {
+        e->ps_r += (e->ps_rt - e->ps_r) * e->ps_glide;
+        e->ps_inc[0] = (1.0f - e->ps_r) * e->ps_invW;
+    }
+    float y = x * e->ps_dry;
+    for (int v = 0; v < e->ps_nv; v++)
+        y += ps_voice_al(e->ps_buf, e->ps_w, &e->ps_ph[v], e->ps_off[v], e->ps_inc[v], e->ps_W[v]) * e->ps_lvl[v];
+    if (++e->ps_w >= PX_PS_N) e->ps_w = 0;
+    return y;
+}
+#endif
 /* OpenPocket Bass: BASS OCTAVE, OC-2 (oct_rc says how they work) */
 static inline float ov_at(const float *r, int w, float d)   /* the ring d samples ago */
 {
@@ -4226,16 +4243,7 @@ PX_HOT void px_engine_part(px_engine *e, const float *in, float *out, int n, int
                     x = x * e->oct_dry + s1 * e->oct_s1 + s2 * e->oct_s2 + u * e->oct_up;
                 } else {
 #if !PX_RUNS                                           /* (with the runs: pitch_run) */
-                    e->ps_buf[e->ps_w] = x;
-                    if (pit_t == PX_PIT_WHAMMY) {
-                        e->ps_r += (e->ps_rt - e->ps_r) * e->ps_glide;
-                        e->ps_inc[0] = (1.0f - e->ps_r) * e->ps_invW;
-                    }
-                    float y = x * e->ps_dry;
-                    for (int v = 0; v < e->ps_nv; v++)
-                        y += ps_voice_al(e->ps_buf, e->ps_w, &e->ps_ph[v], e->ps_off[v], e->ps_inc[v], e->ps_W[v]) * e->ps_lvl[v];
-                    if (++e->ps_w >= PX_PS_N) e->ps_w = 0;
-                    x = y;
+                    x = pitch_one(e, pit_t == PX_PIT_WHAMMY, x);
 #endif
                 }
             }
