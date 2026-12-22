@@ -1403,8 +1403,23 @@ static int nam_load(int m, float *level_db)
     if (!w) { px_nam_m.ready = 0; return -1; }
     return pxn_load(&px_nam_m, w, px_nam_r0, sizeof px_nam_r0, 0, 0);
 }
+/* the model the start-up check times and compares with: the first factory one. OpenPocket Bass has none: one of made-up weights
+ * then (the network's work does not depend on them). Up to v48 the Bass build found no model here and timed nothing, so it
+ * kept the slowest way, one core and no routine by hand: a capture took twice the time there is. */
+static int nam_load_first(void)
+{
+#if PX_NAM_NO_FACTORY
+    float *w = (float *)px_nam_r0;
+    uint32_t r = 2463534242u;
+    for (int i = 0; i < PXN_NW; i++) { r = r * 1103515245u + 12345u; w[i] = (float)((int32_t)r >> 8) * (0.2f / 8388608.0f); }
+    return pxn_load(&px_nam_m, w, px_nam_r0, sizeof px_nam_r0, 0, 0);
+#else
+    float lv;
+    return nam_load(0, &lv);
+#endif
+}
 /* start-up: the hand-written NAM routines checked (in the ring memory), then, given a clock (ticks), the ways of running
- * the network timed on the first factory model and the fastest kept (pxn_tune). The model is loaded again by the next
+ * the network timed on a model (nam_load_first) and the fastest kept (pxn_tune). The model is loaded again by the next
  * engine set. */
 static uint32_t px_nam_tt[PXN_MODES];
 int px_nam_check(uint32_t (*ticks)(void))
@@ -1415,8 +1430,7 @@ int px_nam_check(uint32_t (*ticks)(void))
     px_fx_hand = px_fx_check();
     px_nam_m.ready = 0;
     if (ticks) {
-        float lv;
-        if (!nam_load(0, &lv)) pxn_tune(&px_nam_m, ticks, px_nam_tt);
+        if (!nam_load_first()) pxn_tune(&px_nam_m, ticks, px_nam_tt);
         px_nam_m.ready = 0;
     }
     return ok;
@@ -1424,8 +1438,7 @@ int px_nam_check(uint32_t (*ticks)(void))
 /* v40.2: the hand routines against C on the first factory model (pxn_equiv): blocks that differ, -1 if not available */
 int px_nam_equiv(int mode)
 {
-    float lv;
-    if (nam_load(0, &lv)) return -1;
+    if (nam_load_first()) return -1;
     const int d = pxn_equiv(&px_nam_m, mode);
     px_nam_m.ready = 0;
     return d;
@@ -1433,8 +1446,7 @@ int px_nam_equiv(int mode)
 /* v40.2: the layer split against one core on the first factory model (pxn_lp_equiv): blocks that differ, -1 n/a */
 int px_nam_lp_equiv(void)
 {
-    float lv;
-    if (nam_load(0, &lv)) return -1;
+    if (nam_load_first()) return -1;
     const int d = pxn_lp_equiv(&px_nam_m);
     px_nam_m.ready = 0;
     return d;

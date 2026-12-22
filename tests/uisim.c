@@ -481,6 +481,25 @@ static int bass_play(const char *d)
         tap(UB_HOME); CHECK(ui_mode == M_MOVE, "bass: HOME on a pedal: MOVE"); ui_render(); shot(d, "bass_lifted"); ui_turn(1, 0); CHECK(memcmp(p0.order, PRESET.order, PX_NBLK), "bass: MOVE moves");
         hold(0, 300); ui_render(); shot(d, "bass_lifted_blink"); memcpy(was, fb, sizeof was); ui_status("DSP 42%", 0); tap(UB_HOME); CHECK(ui_mode == M_CHAIN && !memcmp(p0.order, PRESET.order, PX_NBLK), "bass: HOME again puts it back");
         tap(UB_HOME); ui_turn(1, 0); tap(UB_PUSH); CHECK(ui_mode == M_CHAIN && memcmp(p0.order, PRESET.order, PX_NBLK), "bass: PUSH drops it there"); PRESET = p0;
+        /* past the end of the board: PUSH takes it off at once; HOME or a turn back keep it; + brings it back as it was */
+        uint8_t v[PX_NBLK];
+        const int nb = bp_vis(v);
+        ui_blk = PX_B_COMP; tap(UB_HOME); for (int i = 0; i < 12 && !mv_rm; i++) ui_turn(1, 0);
+        CHECK(mv_rm == 1, "bass: past the last pedal: REMOVE"); ui_turn(1, 0); CHECK(mv_rm == 1, "bass: and no further"); ui_render(); shot(d, "bass_remove");
+        ui_turn(-1, 0); CHECK(!mv_rm && ui_mode == M_MOVE, "bass: a turn back: it stays"); ui_turn(1, 0); tap(UB_HOME);
+        CHECK(ui_mode == M_CHAIN && !mv_rm && PRESET.on[PX_B_COMP] && !memcmp(p0.order, PRESET.order, PX_NBLK), "bass: HOME: nothing removed, the order as it was");
+        tap(UB_HOME); for (int i = 0; i < 12 && !mv_rm; i++) ui_turn(-1, 0);
+        CHECK(mv_rm == -1, "bass: past the first one too"); tap(UB_FSUP);
+        CHECK(!mv_rm && ui_mode == M_CHAIN && cur_preset == 5, "bass: a footswitch: the next preset, nothing removed"); cur_preset = 4; PRESET = p0; ui_blk = PX_B_COMP; full();
+        tap(UB_HOME); for (int i = 0; i < 12 && !mv_rm; i++) ui_turn(1, 0);
+        tap(UB_PUSH); ui_render(); shot(d, "bass_removed");
+        CHECK(ui_mode == M_CHAIN && !PRESET.on[PX_B_COMP] && bp_vis(v) == nb - 1 && ui_blk != PX_B_COMP && !memcmp(p0.order, PRESET.order, PX_NBLK) && !memcmp(p0.p, PRESET.p, sizeof p0.p), "bass: PUSH: off the board, the others and its settings as they were");
+        memcpy(was, fb, sizeof was); full(); CHECK(!memcmp(was + 240 * 20, fb + 240 * 20, 240 * 190 * 2), "bass: the board drawn after a removal is the board drawn whole");
+        for (int i = 0; i < 10 && ui_pvol != 2; i++) ui_turn(1, 0);
+        tap(UB_PUSH); tap(UB_PUSH); CHECK(!memcmp(&p0, &PRESET, sizeof p0), "bass: + puts it back in its place");
+        for (int k = 0; k < 6; k++) { ui_pvol = 0; bp_vis(v); ui_blk = v[0]; tap(UB_HOME); for (int i = 0; i < 12 && !mv_rm; i++) ui_turn(-1, 0);
+        tap(UB_PUSH); ui_render(); }
+        CHECK(!bp_vis(v) && ui_pvol == 2, "bass: every pedal removed: the knob is on +"); shot(d, "bass_empty"); PRESET = p0; ui_blk = PX_B_COMP; full();
         ui_pvol = 1; tap(UB_HOME); CHECK(ui_mode == M_LIST, "bass: HOME on VOL: the preset list"); tap(UB_HOME); ui_pvol = 0;
     }
     /* the EQ's analyser: the sound just after the EQ, through the engine itself */
