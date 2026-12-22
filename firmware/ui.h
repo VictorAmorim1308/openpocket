@@ -445,6 +445,7 @@ static void draw_info(int force)       /* the selected block: label, model (v42:
  * clockwise from its start, or from 12 o'clock for a setting that is 0 in the middle (mid). One stream of n x n pixels,
  * smoothed at the edges: no flicker. The one the PARA knob is on tells it inside: its pointer and figure amber; while it is
  * being set its whole cap is amber. (The side of the pointer a pixel is on tells its angle: no arctangent.) ---- */
+static uint32_t ui_dial_h;            /* rows of the next dial to draw (0: all): its foot is empty, where the arc is open */
 static void ui_dial(uint32_t x0, uint32_t y0, uint32_t n, int v, int mid, uint16_t fill, uint16_t rest, uint16_t cap, uint16_t bg, uint16_t ptr)
 {
     const float a = (225.0f - 2.7f * (float)v) * 0.0174532925f, ux = cosf(a), uy = -sinf(a);   /* the pointer (screen: y down) */
@@ -452,8 +453,10 @@ static void ui_dial(uint32_t x0, uint32_t y0, uint32_t n, int v, int mid, uint16
     /* v52: the square root only at the edges: a page's six knobs took it at 20,000 pixels, a wait to be seen with a capture on
      * (the audio leaves the screen a third of the CPU). Squares of: the cap's flat part and its edge, the arc's two edges */
     const float c0 = (body - 0.5f) * (body - 0.5f), c1 = (body + 0.5f) * (body + 0.5f), a0 = (ra - hw) * (ra - hw), a1 = (ra + hw) * (ra + hw);
-    lcd_win(x0, y0, n, n);
-    for (uint32_t j = 0; j < n; j++) for (uint32_t i = 0; i < n; i++) {
+    const uint32_t nh = ui_dial_h ? ui_dial_h : n;
+    ui_dial_h = 0;
+    lcd_win(x0, y0, n, nh);
+    for (uint32_t j = 0; j < nh; j++) for (uint32_t i = 0; i < n; i++) {
         const float x = (float)i + 0.5f - R, y = (float)j + 0.5f - R, rr = x * x + y * y;
         if (rr >= a1 || (rr >= c1 && rr <= a0)) { lcd_px(bg); continue; }
         if (rr < c0) {                                     /* the cap's flat part: its colour, but at the pointer */
@@ -1103,7 +1106,7 @@ static void pg_in(void)
         if (pg_ink >= 0 && (i < n) == (i < pg_ink)) continue;
         const float a = (225.0f - 270.0f * (float)i / (float)(PG_INN - 1)) * 0.0174532925f;
         const uint16_t c = in_col(3 * (i - PG_INN) + 1);
-        lcd_rect((uint32_t)((float)pg_inx + 14.5f * cosf(a) - 1.0f), (uint32_t)((float)pg_iny - 14.5f * sinf(a) - 1.0f), 3, 3, i < n ? c : ft_mix(c, 0x1082, c == GRN ? 6 : 3));
+        lcd_rect((uint32_t)((float)pg_inx + 17.0f * cosf(a) - 1.0f), (uint32_t)((float)pg_iny - 17.0f * sinf(a) - 1.0f), 3, 3, i < n ? c : ft_mix(c, 0x1082, c == GRN ? 6 : 3));
     }
     pg_ink = n; t0 = ui_now;
 }
@@ -1117,18 +1120,21 @@ static void pg_knob(int k, uint32_t x, uint32_t y, uint32_t w, uint32_t d, uint1
     const uint16_t col = BLK_COL[ui_blk], cap = ed ? UI_ACC : 0x1082, fill = on ? col : UI_DIM;
     const uint16_t ink = ed ? BLK : sel ? UI_ACC : on ? WHT : UI_DIM, tc = sel ? UI_ACC : on ? WHT : UI_DIM;   /* on the cap; under it */
     const uint32_t dx = x + (w - d) / 2u, ly = y;         /* v53: the name over the knob (the EQ: what it is of too), as on a pedal */
-    y += d < 50u ? 32u : d >= 72u ? 20u : 19u;             /* (with room between the name and its knob) */
+    const uint32_t vh = d * 87u / 100u;                   /* its height to the eye: the arc is open at the foot */
+    y += d < 50u ? 32u : d >= 72u ? 21u : 19u;             /* (with room between the name and its knob) */
     char t[16], l[12];
     pg_value(k, t);
     if (k > PX_NPAR) {                                    /* INPUT: its meter round the inside of the knob (pg_in): no pointer, the cap dark */
         const uint16_t ic = ed ? UI_ACC : 0x1082;
+        ui_dial_h = vh;
         ui_dial(dx, y, d, v, 1, fill, ft_mix(BLK, bg, 8), 0x1082, bg, 0x1082);
-        ft_box(dx + d / 2u - 11u, y + d / 2u - 8u, 22, t, &FT_SM, ink, ic, 1);
+        ft_box(dx + d / 2u - 12u, y + d / 2u - 8u, 24, t, &FT_SM, ink, ic, 1);
         ui_rbox(dx, y, 7, 7, 3, UK_COL[uk_of(k)], bg);
         ft_box(x, ly, w, pg_name(k, l), &FT_SM, sel ? WHT : ft_mix(WHT, bg, 10), bg, 1);
         pg_ink = -1; pg_inx = dx + d / 2u; pg_iny = y + d / 2u;
         return;
     }
+    ui_dial_h = vh;
     ui_dial(dx, y, d, v, pg_mid((int)ui_blk, k), fill, ft_mix(BLK, bg, 8), cap, bg, ink);
     if (uk_of(k) >= 0) ui_rbox(dx, y, 7, 7, 3, UK_COL[uk_of(k)], bg);   /* (v52: the key that takes it) */
     if (d >= 72u) ft_box(dx + d / 2u - 18u, y + d / 2u - 11u, 36, t, ft_width(&FT_MD, t) <= 36u ? &FT_MD : &FT_SM, ink, cap, 1);
@@ -1136,7 +1142,7 @@ static void pg_knob(int k, uint32_t x, uint32_t y, uint32_t w, uint32_t d, uint1
     ft_box(x, ly, w, pg_name(k, l), &FT_SM, sel ? WHT : ft_mix(WHT, bg, 10), bg, 1);
     if (d < 50u) {                                        /* the EQ: what the knob is of (80 HZ, FREQ...), then its value: the cap is too small */
         ft_box(x, ly + 14u, w, pg_sub(k, l), &FT_SM, ft_mix(sel ? WHT : col, bg, 11), bg, 1);
-        ft_box(x, y + d, w, t, &FT_SM, tc, bg, 1);
+        ft_box(x, y + vh, w, t, &FT_SM, tc, bg, 1);
     }
 }
 /* GEB-7: a slider of the seven bands (k 7: LEVEL), as on a graphic equalizer pedal: drawn in one stream; the one the
@@ -1258,12 +1264,12 @@ static void pg_draw(int force)
         }
         sp_poll();
         if (g7) { pg_g7(bg); return; }
-        for (int i = 0; i < n; i++) pg_knob(ks[i], 2u + (uint32_t)i * 47u, GR_LOW_Y, 47, 40, bg);
+        for (int i = 0; i < n; i++) pg_knob(ks[i], 2u + (uint32_t)i * 47u, GR_LOW_Y, 47, 46, bg);
         return;
     }
-    if (n <= 3) { for (int i = 0; i < n; i++) pg_knob(ks[i], (240u - (uint32_t)n * 80u) / 2u + (uint32_t)i * 80u, 92, 80, 72, bg); return; }
+    if (n <= 3) { for (int i = 0; i < n; i++) pg_knob(ks[i], (240u - (uint32_t)n * 80u) / 2u + (uint32_t)i * 80u, 90, 80, 78, bg); return; }
     if (b == PX_B_COMP) {                                  /* threshold, ratio, attack; release, level and the meter */
-        for (int i = 0; i < 5; i++) pg_knob(i, 3u + (uint32_t)(i % 3) * 78u, i > 2 ? 148u : 66u, 78, 54, bg);
+        for (int i = 0; i < 5; i++) pg_knob(i, 3u + (uint32_t)(i % 3) * 78u, i > 2 ? 148u : 65u, 78, 62, bg);
         pg_gr(159, 148, bg);
         return;
     }
@@ -1271,7 +1277,7 @@ static void pg_draw(int force)
     for (int i = 0; i < n; i++) {
         const int r = i >= c0, c = r ? i - c0 : i, m = r ? n - c0 : c0;
         const uint32_t w = m == 2 ? 100u : 78u;
-        pg_knob(ks[i], (240u - (uint32_t)m * w) / 2u + (uint32_t)c * w, r ? 148u : 66u, w, 54, bg);
+        pg_knob(ks[i], (240u - (uint32_t)m * w) / 2u + (uint32_t)c * w, r ? 148u : 65u, w, 62, bg);
     }
     if (b == PX_B_AMP) pg_in();
 }
