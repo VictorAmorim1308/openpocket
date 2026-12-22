@@ -153,7 +153,7 @@ static int quick_wins(const char *d)
 /* ---- the full overhaul (v42): the design review's F4 to F17, through ui.h's own controls (ui_buttons, ui_turn, ui_action) ---- */
 static uint32_t T = 100000u;                            /* the simulated clock (ms); ui_buttons runs every 5 ms as the main loop */
 static void hold(uint32_t mask, uint32_t ms) { for (uint32_t t = 0; t < ms; t += 5u) { ui_buttons(T, mask); T += 5u; } }
-static void tap(int b) { hold(1u << b, 40); hold(0, 5); }
+static void tap(int b) { hold(1u << b, 40); hold(0, b == UB_FSUP || b == UB_FSDN ? 90 : 5); }   /* (a footswitch waits 120 ms for the other) */
 #define CHECK(c, m) do { if (!(c)) { printf("%s\n", m); return 1; } } while (0)
 /* the diagnostics as pictures (v42): each figure beside its graphic, colours by state, two pages turned by the knob */
 static int px_at(uint32_t x, uint32_t y, uint16_t c) { return fb[y * 240u + x] == c; }
@@ -219,11 +219,19 @@ static int overhaul(const char *d)
     tap(UB_HOME); CHECK(ui_mode == M_CHAIN, "HOME leaves SAVE");
     hold(1u << UB_FX, 850); hold(0, 5); CHECK(ui_mode == M_MIDI, "hold FX: MIDI");
     tap(UB_HOME); CHECK(ui_mode == M_CHAIN, "HOME leaves MIDI");
-    /* F5: both footswitches: the first acts at once, the other within 150 ms takes that step back and opens the tuner */
-    hold(1u << UB_FSUP, 60); CHECK(cur_preset == 10, "F5: the first footswitch acts at its press");
+    /* F5: both footswitches, v54: the first waits 120 ms for the other, so the preset does not even change; a late one, the
+     * first still down, takes the step back */
+    const uint32_t fa = cur_preset;
+    hold(1u << UB_FSUP, 60); CHECK(cur_preset == fa, "F5: the first footswitch waits for the other");
+    hold(1u << UB_FSUP | 1u << UB_FSDN, 60); CHECK(ui_mode == M_TUNER && cur_preset == fa && a_tmute, "F5: both footswitches: the tuner"); hold(0, 200); tap(UB_FSUP); hold(0, 200);
+    CHECK(ui_mode == M_CHAIN && cur_preset == fa, "F5: a footswitch leaves the tuner, the preset as it was");
+    hold(1u << UB_FSDN, 40); hold(0, 20); hold(1u << UB_FSUP, 40); CHECK(ui_mode == M_TUNER && cur_preset == fa, "F5: the foot rolls from one to the other: the tuner"); hold(0, 200); tap(UB_HOME);
+    hold(1u << UB_FSUP, 130); CHECK(cur_preset == fa + 1, "F5: alone, it changes the preset"); hold(0, 200); tap(UB_FSDN); hold(0, 200); CHECK(cur_preset == fa, "F5: and back");
+    hold(1u << UB_FSUP, 20); hold(0, 20); hold(1u << UB_FSUP, 20); hold(0, 200); CHECK(cur_preset == fa + 2, "F5: twice, quickly: two steps"); tap(UB_FSDN); tap(UB_FSDN); hold(0, 200); CHECK(cur_preset == fa, "F5: and back");
+    hold(1u << UB_FSUP, 800);
     poison();
-    hold(1u << UB_FSUP | 1u << UB_FSDN, 60);
-    CHECK(ui_mode == M_TUNER && cur_preset == 9 && a_tmute, "F5: both footswitches: the step back, the tuner, muted");
+    T += 300; hold(1u << UB_FSUP | 1u << UB_FSDN, 60);   /* (the preset's load kept the buttons from being read) */
+    CHECK(ui_mode == M_TUNER && cur_preset == fa && a_tmute, "F5: the other one late: the step back, the tuner, muted");
     tuner_draw(108.0f); shot(d, "tuner_flat");
     CHECK(count_col(10, 76, 46, 23, UI_ACC) && !count_col(184, 76, 46, 23, UI_ACC), "F12: flat: an arrow on the left, toward in tune");
     CHECK(count_col(0, 30, 240, 30, UI_BG) == 240 * 30 && count_col(0, 206, 240, 16, UI_BG) == 240 * 16, "F12: no diagnostics on the tuner page");
@@ -234,8 +242,6 @@ static int overhaul(const char *d)
     CHECK(ui_mode == M_CHAIN && cur_preset == 9 && !a_tmute, "F5: both footswitches leave the tuner, the preset as it was");
     tap(UB_FSUP); hold(0, 200); tap(UB_FSDN); hold(0, 200);
     CHECK(ui_mode == M_CHAIN && cur_preset == 9, "F5: footswitches 200 ms apart are two presses");
-    tap(UB_FSUP); tap(UB_FSDN); hold(0, 200);
-    CHECK(ui_mode == M_CHAIN && cur_preset == 9, "F5: one footswitch released before the other goes down: two presses");
     /* F12: hold HOME: the tuner; held on: the diagnostics (the photo the release notes ask for), with the sound on */
     hold(1u << UB_HOME, 750); CHECK(ui_mode == M_TUNER, "hold HOME 0.7 s: the tuner");
     poison();

@@ -110,19 +110,21 @@ await act("/api/press/home");
 
 // ---- 3b. buttons held down, timed as the firmware times them ----
 const held = async () => (await state()).held;
+const slot0 = (await state()).slot;
 await act("/api/down/fs_up");
+await sleep(180);
 s = await state();
-ok(s.slot === 1 && s.held.join() === "fs_up", "a footswitch acts when it goes down, and is reported held");
+ok(s.slot === slot0 + 1 && s.held.join() === "fs_up", "a footswitch alone acts 0.12 s after it goes down (v54), and is reported held");
 await act("/api/up/fs_up");
 ok((await state()).slot === 1 && (await held()).length === 0, "its release does nothing more");
 await act("/api/down/fs_dn"); await act("/api/down/fs_up");
 s = await state();
-ok(s.slot === 1 && s.mode === "tuner" && s.held.length === 2, "both footswitches together: the first one's step taken back, the tuner (v42)");
+ok(s.slot === 1 && s.mode === "tuner" && s.held.length === 2, "both footswitches together: the tuner, the preset as it was");
 await act("/api/up/fs_dn"); await act("/api/up/fs_up");
 await act("/api/down/fs_up"); await act("/api/down/fs_dn"); await act("/api/up/fs_up"); await act("/api/up/fs_dn");
 s = await state();
 ok(s.slot === 1 && s.mode === "chain", "both again: out of the tuner, on the same preset");
-await act("/api/down/fs_dn"); await act("/api/up/fs_dn"); await sleep(200); await act("/api/down/fs_up"); await act("/api/up/fs_up");
+await act("/api/down/fs_dn"); await act("/api/up/fs_dn"); await sleep(200); await act("/api/down/fs_up"); await act("/api/up/fs_up"); await sleep(180);
 ok((await state()).slot === 1 && (await state()).mode === "chain", "footswitches 200 ms apart: two presses");
 await act("/api/press/amp");
 await act("/api/down/home");

@@ -231,7 +231,7 @@ static void knob(int n, int fast)
 }
 
 /* ---- a button held down, timed by ui_buttons as on the pedal: PUSH, HOME and FX act at the release or after a hold, the
- * others at the press; both footswitches within 150 ms open the tuner ---- */
+ * others at the press; a footswitch waits 120 ms for the other one: both open the tuner ---- */
 static uint32_t held;
 static void buttons_at(uint32_t now)                   /* ui_buttons, and what acted as last_press: a press, a release, a hold */
 {

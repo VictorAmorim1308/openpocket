@@ -2173,12 +2173,14 @@ enum { UA_SAVE = UB_N, UA_MOVE, UA_TUNER, UA_MIDI, UA_FEET };   /* the gestures 
 #define UI_HOLD_DIAG 900u              /* held on this long more: the diagnostics (v52: or FX on the tuner) */
 #define UI_HOLD_FX   800u              /* hold FX: MIDI */
 #define UI_CLICK2    350u              /* PUSH again within this, after a click opened a block from PLAY: MOVE that block */
-#define UI_FEET      350u              /* the other footswitch within this: both, the tuner */
+#define UI_FEET_WAIT 120u              /* v54: a footswitch waits this long for the other one before it changes the preset */
+#define UI_FEET      1500u             /* the other one later than that, the first still down: the tuner too, its step taken back */
 static struct {
     uint32_t held, t[UB_N], clk_t, fs_t;
     uint8_t fired[UB_N], clk, clk_blk;
     int8_t fs, fs_dir;                 /* the last footswitch pressed (-1: none) and the step it made */
-} ug = {.fs = -1};
+    int8_t fw;                         /* a footswitch that waits for the other one (-1: none), since fs_t */
+} ug = {.fs = -1, .fw = -1};
 static void ui_action(int a)
 {
 #if PX_BASS
@@ -2233,23 +2235,34 @@ static void ui_turn(int dd, int fast)  /* the PARA knob, one detent (fast: turne
     else if (ui_mode == M_DIAG) diag_turn();
     else if (ui_mode != M_TUNER) ui_knob(dd, fast);
 }
+static void ui_foot(void)              /* the footswitch that waited: alone, it changes the preset */
+{
+    const int b = ug.fw;
+    if (b < 0) return;
+    ug.fw = -1;
+    ui_stepped = 0;
+    ui_action(b);
+    ug.fs_dir = (int8_t)ui_stepped;
+}
 static void ui_press(int b, uint32_t now)   /* a button's plain press: at its press, PUSH HOME FX at a short release */
 {
-    if (b == UB_FSUP || b == UB_FSDN) {        /* v42: both footswitches = the tuner. The first acts at once, as always; the
-                                                * other one soon after, while the first is still down, takes its step back
-                                                * and opens the tuner */
+    if (b == UB_FSUP || b == UB_FSDN) {        /* both footswitches = the tuner. v54: the first waits for the other one before
+                                                * it changes the preset (loading one keeps the buttons from being read for a
+                                                * while, and the other foot was missed); a late one takes the step back */
         ug.clk = 0;
+        if (ug.fw >= 0 && ug.fw != b) { ug.fw = ug.fs = -1; ui_action(UA_FEET); return; }
+        ui_foot();                                       /* (the same one twice: two steps) */
         if (ug.fs >= 0 && ug.fs != b && (ug.held >> ug.fs & 1u) && now - ug.fs_t < UI_FEET) {
             int d = ug.fs_dir;
             ug.fs = -1;
             if (d) { ui_preset_step(-d); ui_action(UA_FEET); }
             return;
         }
-        ug.fs = (int8_t)b; ug.fs_t = now; ui_stepped = 0;
-        ui_action(b);
-        ug.fs_dir = (int8_t)ui_stepped;
+        ug.fs = ug.fw = (int8_t)b; ug.fs_t = now; ug.fs_dir = 0;
+        if (ui_mode == M_SAVE || ui_mode == M_NAME || ui_mode == M_MIDI || ui_mode == M_TUNER || ui_mode == M_DIAG) ui_foot();   /* (no preset to change there: at once) */
         return;
     }
+    ui_foot();
     if (b == UB_PUSH) {                        /* v42: a click on PLAY opens the block at once; a 2nd one soon after: MOVE it */
         if (ug.clk && ui_mode == M_BLOCK && ui_item == (PX_BASS_UI && !PRESET.on[ui_blk] ? 1u : 0u) && ui_blk == ug.clk_blk) {
             ug.clk = 0;
@@ -2282,4 +2295,5 @@ static void ui_buttons(uint32_t now, uint32_t held)   /* every pass: which butto
         }
         if ((up >> b & 1u) && timed && !ug.fired[b]) ui_press(b, now);
     }
+    if (ug.fw >= 0 && now - ug.fs_t >= UI_FEET_WAIT) ui_foot();
 }
