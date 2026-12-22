@@ -46,7 +46,9 @@ static void name_draw(void);
 static void midi_draw(void);
 static void list_draw(void);
 static uint32_t ui_mode = M_CHAIN, ui_blk = PX_B_AMP, ui_item = 0;
-static int ui_pvol;                     /* OpenPocket Bass: on PLAY the knob is not on a pedal: 1 the preset's VOL, 2 the + after the last pedal */
+static int ui_pvol;                     /* OpenPocket Bass: on PLAY the knob is not on a pedal: 1 the preset's VOL, 2 the + after the last pedal, 3 the INPUT meter */
+#define IN_LO (-18)                      /* v53: where the bass's peaks should land, INPUT included (dB below full scale): the green zone */
+#define IN_HI (-6)
 static int ui_sub;                      /* OpenPocket Bass: editing an AMP band: 0 its frequency, 1 its gain */
 #define UI_PAGE (ui_mode == M_BLOCK || ui_mode == M_EDIT)   /* the block page has the focus */
 #ifdef PX_BASS
@@ -344,7 +346,7 @@ static void draw_hint(int force)
         return;
     }
     const char *t = h == M_EDIT && ui_amp_band() >= 0 ? (ui_sub ? "KNOB: GAIN  PUSH: OK" : "KNOB: FREQ  PUSH: GAIN")
-                  : h == M_PVOL ? "KNOB: PRESET VOL   PUSH: OK"
+                  : h == M_PVOL ? (ui_pvol == 3 ? "PLAY HARD: PEAKS IN THE GREEN" : "KNOB: PRESET VOL   PUSH: OK")
                   : h == M_ADD ? "PUSH: ADD    HOME: BACK"
                   : h == M_MOVE && UI_MV_RM ? "PUSH: REMOVE    HOME: UNDO"
                   : h == M_MOVE ? "KNOB: MOVE    PUSH: DROP"
@@ -627,13 +629,13 @@ static void bp_pedal(int i, uint32_t b)
 }
 static void bp_line(int force)                           /* what the knob is on: its name, its model */
 {
-    const int add = ui_mode == M_ADD, plus = !add && ui_pvol == 2, vol = !add && (ui_pvol == 1 || ui_mode == M_PVOL), mv = ui_mode == M_MOVE, rm = mv && mv_rm;
+    const int add = ui_mode == M_ADD, plus = !add && ui_pvol == 2, inp = !add && ui_pvol == 3, vol = !add && !inp && (ui_pvol == 1 || ui_mode == M_PVOL), mv = ui_mode == M_MOVE, rm = mv && mv_rm;
     const int b = add ? bp_add : (int)ui_blk, on = PRESET.on[b] != 0;
     char nm[12];
     uint32_t key = 2166136261u;
     bp_model(b, nm);
-    key = (key ^ (uint32_t)(add << 6 | plus << 7 | vol << 8 | mv << 9 | rm << 10)) * 16777619u;
-    if (!vol && !plus) {
+    key = (key ^ (uint32_t)(add << 6 | plus << 7 | vol << 8 | mv << 9 | rm << 10 | inp << 11 | (inp ? (int)px_in_trim << 12 | (ui_mode == M_PVOL) << 20 : 0))) * 16777619u;
+    if (!vol && !plus && !inp) {
         key = (key ^ (uint32_t)(b | on << 5)) * 16777619u;
         for (int j = 0; nm[j]; j++) key = (key ^ (uint8_t)nm[j]) * 16777619u;
     }
@@ -643,6 +645,12 @@ static void bp_line(int force)                           /* what the knob is on:
     ft_box(8, BP_LY, 30, add ? "<" : "", &FT_MD, UI_ACC, UI_BG, 0);
     ft_box(202, BP_LY, 30, add ? ">" : "", &FT_MD, UI_ACC, UI_BG, 2);
     if (add || plus || vol) { ft_box(38, BP_LY, 164, add ? bp_label(b) : plus ? "ADD A PEDAL" : "PRESET VOL", &FT_MD, add ? BLK_COL[b] : WHT, UI_BG, 1); return; }
+    if (inp) {                                           /* "INPUT  +3.1 DB" */
+        const int v = ((int)px_in_trim - 50) * 24, a = v < 0 ? -v : v;
+        char t[24] = "INPUT  "; b_str(t, v < 0 ? "-" : v ? "+" : ""); b_num(t, (uint32_t)(a / 100)); b_str(t, "."); b_num(t, (uint32_t)(a % 100 / 10)); b_str(t, " DB");
+        ft_box(38, BP_LY, 164, t, &FT_MD, ui_mode == M_PVOL ? UI_ACC : WHT, UI_BG, 1);
+        return;
+    }
     if (rm) {                                            /* "REMOVE COMP?" */
         char t[24] = "REMOVE "; b_str(t, bp_label(b)); b_str(t, "?");
         ft_box(38, BP_LY, 164, t, &FT_MD, RED, UI_BG, 1);
@@ -672,7 +680,7 @@ static void bp_play_top(int force)
     if (force || d != uc.dirty) { ft_box(92, 50, 70, d ? "EDITED" : "", &FT_SM, UI_ACC, UI_BG, 0); uc.dirty = d; }
     /* the preset's volume (the GT page's PRESET LVL): the knob stops on it before the pedals, PUSH adjusts it */
     static int pv_key = -1;
-    const int lv = PRESET.p[PX_B_GATE][PX_PATCH_LEVEL], ed = ui_mode == M_PVOL, sel = ui_pvol == 1 || ed;
+    const int lv = PRESET.p[PX_B_GATE][PX_PATCH_LEVEL], ed = ui_mode == M_PVOL && ui_pvol != 3, sel = ui_pvol == 1 || ed;
     const int key = lv | sel << 8 | ed << 9;
     if (force || key != pv_key) {
         const int v = lv > 100 ? 100 : lv;
@@ -702,20 +710,29 @@ static void bp_pedals(int force)
     for (int i = 0; i < n; i++) bp_pedal(i, v[i]);
     bp_line(force);
 }
-static void bp_input(int force)        /* the input level, -60..0 dBFS: green, amber from -12, red from -3 */
+/* v53: the bass's peaks with the INPUT trim, what reaches the capture (before the preset's GAIN) */
+static int in_db(void) { return a_peak_db() + (((int)px_in_trim - 50) * 24 + (px_in_trim < 50 ? -50 : 50)) / 100; }
+static uint16_t in_col(int db) { return db >= IN_HI + 3 ? RED : db >= IN_HI ? YEL : db >= IN_LO ? GRN : 0x4C7F; }   /* blue: low; green: right; yellow, red: too much */
+static void bp_input(int force)        /* -60..0 dB; the zone to aim at is marked; the knob stops here too: PUSH sets INPUT */
 {
-    int db = a_level_db(0), d1 = a_level_db(1);
-    if (d1 > db) db = d1;
+    static int was_sel = -1;
+    const int sel = ui_pvol == 3, ed = sel && ui_mode == M_PVOL;
+    if (sel + 2 * ed != was_sel) force = 1;
+    was_sel = sel + 2 * ed;
+    int db = in_db();
     if (db < -60) db = -60;
     if (db > 0) db = 0;
     int w = (db + 60) * (int)BP_MW / 60;
     w -= w % 4;                                        /* (in steps of 4 px: the bar does not flicker on noise) */
     if (!force && w == bp_meter) return;
-    if (force) { ft_box(4, BP_MY - 5u, 26, "IN", &FT_SM, UI_DIM, UI_BG, 0); }
-    const int g = 48 * (int)BP_MW / 60, a = 57 * (int)BP_MW / 60;   /* -12 and -3 dB */
+    if (force) {
+        ft_box(2, BP_MY - 5u, 26, "IN", &FT_SM, ed ? BLK : sel ? UI_ACC : UI_DIM, ed ? UI_ACC : UI_BG, 1);
+        const uint32_t z0 = (uint32_t)((60 + IN_LO) * (int)BP_MW / 60), z1 = (uint32_t)((60 + IN_HI) * (int)BP_MW / 60);
+        lcd_rect(BP_MX + z0, BP_MY - 3u, z1 - z0, 1, GRN); lcd_rect(BP_MX + z0, BP_MY + 8u, z1 - z0, 1, GRN);
+    }
     for (int s = 0; s < (int)BP_MW; s += 4) {
         if (!force && bp_meter >= 0 && (s < (w < bp_meter ? w : bp_meter) || s >= (w > bp_meter ? w : bp_meter))) continue;
-        const uint16_t c = s < g ? GRN : s < a ? YEL : RED;
+        const uint16_t c = in_col(s * 60 / (int)BP_MW - 60);
         lcd_rect(BP_MX + (uint32_t)s, BP_MY, 3, 6, s < w ? c : ft_mix(c, UI_BG, 3));
     }
     bp_meter = w;
@@ -1072,6 +1089,24 @@ static const char *pg_sub(int k, char *o)    /* the EQ's second line: "LOW 80 HZ
     o[i] = 0;
     return o;
 }
+/* v53: INPUT's meter: 16 lamps round the inside of its knob, 3 dB each up to full scale, the zone to aim at always seen */
+#define PG_INN 16
+static int pg_ink = -1;                /* the lamps lit (-1: not drawn) */
+static uint32_t pg_inx, pg_iny;        /* the knob's centre */
+static void pg_in(void)
+{
+    static uint32_t t0;
+    int n = (in_db() + 3 * PG_INN + 2) / 3;
+    n = n < 0 ? 0 : n > PG_INN ? PG_INN : n;
+    if (pg_ink >= 0 && (n == pg_ink || ui_now - t0 < 30u)) return;
+    for (int i = 0; i < PG_INN; i++) {
+        if (pg_ink >= 0 && (i < n) == (i < pg_ink)) continue;
+        const float a = (225.0f - 270.0f * (float)i / (float)(PG_INN - 1)) * 0.0174532925f;
+        const uint16_t c = in_col(3 * (i - PG_INN) + 1);
+        lcd_rect((uint32_t)((float)pg_inx + 15.5f * cosf(a) - 1.0f), (uint32_t)((float)pg_iny - 15.5f * sinf(a) - 1.0f), 3, 3, i < n ? c : ft_mix(c, 0x1082, c == GRN ? 6 : 3));
+    }
+    pg_ink = n; t0 = ui_now;
+}
 static void pg_knob(int k, uint32_t x, uint32_t y, uint32_t w, uint32_t d, uint16_t bg)   /* in a cell w wide: the knob d across, its label */
 {
     const int sel = (int)ui_item == ui_it_of(k), ed = sel && ui_mode == M_EDIT, on = PRESET.on[ui_blk] != 0;
@@ -1085,6 +1120,15 @@ static void pg_knob(int k, uint32_t x, uint32_t y, uint32_t w, uint32_t d, uint1
     y += d < 56u ? 29u : 15u;
     char t[16], l[12];
     pg_value(k, t);
+    if (k > PX_NPAR) {                                    /* INPUT: its meter round the inside of the knob (pg_in): no pointer, the cap dark */
+        const uint16_t ic = ed ? UI_ACC : 0x1082;
+        ui_dial(dx, y, d, v, 1, fill, ft_mix(BLK, bg, 8), 0x1082, bg, 0x1082);
+        ft_box(dx + d / 2u - 11u, y + d / 2u - 8u, 22, t, &FT_SM, ink, ic, 1);
+        ui_rbox(dx, y, 7, 7, 3, UK_COL[uk_of(k)], bg);
+        ft_box(x, ly, w, pg_name(k, l), &FT_SM, sel ? WHT : ft_mix(WHT, bg, 10), bg, 1);
+        pg_ink = -1; pg_inx = dx + d / 2u; pg_iny = y + d / 2u;
+        return;
+    }
     ui_dial(dx, y, d, v, pg_mid((int)ui_blk, k), fill, ft_mix(BLK, bg, 8), cap, bg, ink);
     if (uk_of(k) >= 0) ui_rbox(dx, y, 7, 7, 3, UK_COL[uk_of(k)], bg);   /* (v52: the key that takes it) */
     if (d >= 72u) ft_box(dx + d / 2u - 18u, y + d / 2u - 11u, 36, t, ft_width(&FT_MD, t) <= 36u ? &FT_MD : &FT_SM, ink, cap, 1);
@@ -1229,6 +1273,7 @@ static void pg_draw(int force)
         const uint32_t w = m == 2 ? 100u : 78u;
         pg_knob(ks[i], (240u - (uint32_t)m * w) / 2u + (uint32_t)c * w, r ? 145u : 67u, w, 58, bg);
     }
+    if (b == PX_B_AMP) pg_in();
 }
 #endif
 
@@ -1243,7 +1288,7 @@ static void ui_trim_keep(void)          /* the INPUT trim is the pedal's, not a 
 {
     static int kept = -1;
     if (kept < 0) kept = px_in_trim;
-    if (px_in_trim == kept || ((ui_mode == M_EDIT || ui_mode == M_BLOCK) && ui_blk == PX_B_AMP)) return;   /* (on leaving the AMP's page) */
+    if (px_in_trim == kept || ((ui_mode == M_EDIT || ui_mode == M_BLOCK) && ui_blk == PX_B_AMP) || ui_mode == M_PVOL) return;   /* (on leaving it) */
     kept = px_in_trim;
     midi_persist();
 }
@@ -1333,10 +1378,10 @@ static void ui_knob(int dd, int fast)
             const int m = bp_vis(v);
             bp_focus(v, m);
             const int last = m - 1 + (bp_free(f) > 0);
-            int to = (ui_pvol == 1 ? -1 : ui_pvol == 2 ? m : ui_vpos_of(v, m, ui_blk)) + (dd > 0 ? 1 : -1);
-            if (to < -1) to = last;
-            if (to > last) to = -1;
-            ui_pvol = to < 0 ? 1 : to >= m ? 2 : 0;
+            int to = (ui_pvol == 3 ? -2 : ui_pvol == 1 ? -1 : ui_pvol == 2 ? m : ui_vpos_of(v, m, ui_blk)) + (dd > 0 ? 1 : -1);
+            if (to < -2) to = last;
+            if (to > last) to = -2;
+            ui_pvol = to == -2 ? 3 : to < 0 ? 1 : to >= m ? 2 : 0;
             if (!ui_pvol) ui_blk = v[to];
             (void)n;
         } else
@@ -1375,6 +1420,9 @@ static void ui_knob(int dd, int fast)
         p = (p + n + dd) % n;
         if (PX_BASS_UI && p == 1 && !ui_fixed() && !ui_many((int)ui_blk)) p = (p + n + dd) % n;
         ui_item = (uint32_t)(p < 2 ? 1 - p : p);
+    } else if (ui_mode == M_PVOL && ui_pvol == 3) {    /* INPUT: 0.24 dB a step */
+        const int v = (int)px_in_trim + dd * (fast ? 5 : 1);
+        px_in_trim = (uint8_t)(v < 0 ? 0 : v > 100 ? 100 : v);
     } else if (ui_mode == M_PVOL) {                    /* the preset's level: 50 = 0 dB, 0.3 dB a step */
         int v = PRESET.p[PX_B_GATE][PX_PATCH_LEVEL] + dd * (fast ? 5 : 1);
         PRESET.p[PX_B_GATE][PX_PATCH_LEVEL] = (uint8_t)(v < 0 ? 0 : v > 100 ? 100 : v);

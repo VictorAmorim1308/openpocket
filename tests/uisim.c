@@ -29,6 +29,8 @@ static int st_save(uint32_t k, const px_preset_t *p) { saved[k] = *p; saved_ok[k
 static int st_reset(uint32_t k) { saved_ok[k] = 0; return 0; }
 static int st_saved(uint32_t k) { return saved_ok[k]; }
 static void load_preset(uint32_t i) { st_get(i, &PRESET); }
+static int sim_pk = -14;                /* the input's peaks (INPUT's meter) */
+static int a_peak_db(void) { return sim_pk; }
 static int a_level_db(int ch) { return ch ? -84 : -62; }
 static uint8_t a_pf[PX_NBLK + 1] = {0, 0, 0, 0, 0, 0, 3, 0, 0, 5, 7, 0, 64};   /* v38: CPU per block (the tuner's footer) */
 static uint32_t a_wcut = 2;                            /* v39: wet blocks cut short */
@@ -352,9 +354,9 @@ static int bass_play(const char *d)
         for (int i = 0; i < 6; i++) { PRESET.on[USED[i]] = set >> i & 1u; on += set >> i & 1u; }
         ui_blk = PX_B_AMP; ui_pvol = 0; ui_mode = M_CHAIN; ui_item = 0; full();
         for (int i = 0; i < 240 * 240; i++) CHECK(fb[i] != POISON, "bass PLAY: a pixel is never drawn");
-        const int stops = 1 + on + (on < 6);             /* the VOL, each pedal that is on, the + */
+        const int stops = 2 + on + (on < 6);             /* the VOL, each pedal that is on, the +, the IN meter (v53) */
         int seen = 0;
-        while (ui_pvol != 1) { ui_turn(-1, 0); ui_render(); CHECK(++seen < 9, "bass PLAY: the knob never reaches the VOL"); }
+        while (ui_pvol != 1) { ui_turn(-1, 0); ui_render(); CHECK(++seen < 10, "bass PLAY: the knob never reaches the VOL"); }
         px_preset_t before = PRESET;
         for (int k = 0; k < stops; k++) {
             memcpy(was, fb, sizeof was);
@@ -363,7 +365,7 @@ static int bass_play(const char *d)
             CHECK(bp_set == b0 && !memcmp(at, bp_at, sizeof at), "bass PLAY: the knob moved the pedals");
             CHECK(ui_pvol || PRESET.on[ui_blk], "bass PLAY: the knob stopped on a pedal that is off");
             for (int y = 0; y < 240; y++) for (int x = 0; x < 240; x++)      /* outside the volume, the board, its line, the footer */
-                if (fb[y * 240 + x] != was[y * 240 + x] && !(y >= 26 && y < 90 && x >= 168) && !(y >= 129 && y < 210) && y < 222) { printf("bass PLAY: the knob changed %d,%d\n", x, y); return 1; }
+                if (fb[y * 240 + x] != was[y * 240 + x] && !(y >= 26 && y < 90 && x >= 168) && !(y >= 129 && y < 210) && !(y >= 206 && y < 222 && x < 30) && y < 222) { printf("bass PLAY: the knob changed %d,%d\n", x, y); return 1; }
         }
         CHECK(ui_pvol == 1, "bass PLAY: the knob comes round to the VOL");
         CHECK(!memcmp(&before, &PRESET, sizeof before), "bass PLAY: browsing changes the sound");
@@ -538,6 +540,23 @@ static int bass_play(const char *d)
             tap(UB_MOD); CHECK(ui_mode == M_BLOCK && ui_blk == PX_B_EQ, "bass keys: on the board MOD opens the EQ");
         }
         PRESET = p0; ui_mode = M_CHAIN; ui_item = 0; full();
+    }
+    {   /* v53: the INPUT meter: on PLAY after the VOL, and inside the AMP's INPUT */
+        const px_preset_t p0 = PRESET; const uint8_t t0 = px_in_trim;
+        px_in_trim = 50; ui_blk = PX_B_AMP; PRESET.on[PX_B_AMP] = 1; ui_pvol = 1; ui_mode = M_CHAIN; full();
+        ui_turn(-1, 0); CHECK(ui_pvol == 3, "bass input: the knob stops on IN after the VOL"); ui_render(); shot(d, "in_home_sel");
+        tap(UB_PUSH); const uint8_t lv = PRESET.p[PX_B_GATE][PX_PATCH_LEVEL];
+        for (int i = 0; i < 13; i++) ui_turn(1, 0);
+        CHECK(ui_mode == M_PVOL && px_in_trim == 63 && PRESET.p[PX_B_GATE][PX_PATCH_LEVEL] == lv, "bass input: the knob sets INPUT, not the VOL");
+        CHECK(in_db() == sim_pk + 3, "bass input: the meter shows the level with INPUT");
+        static const int PK[4] = {-35, -14, -8, -4};
+        for (int i = 0; i < 4; i++) { sim_pk = PK[i]; ui_render(); char n[24]; snprintf(n, sizeof n, "in_home_%d", i); shot(d, n); }
+        tap(UB_PUSH); ui_turn(1, 0); CHECK(ui_pvol == 1 && ui_mode == M_CHAIN, "bass input: PUSH: done; on to the VOL");
+        ui_pvol = 0; ui_mode = M_BLOCK; ui_item = 7; full();
+        for (int i = 0; i < 4; i++) { sim_pk = PK[i]; hold(0, 60); ui_render(); char n[24]; snprintf(n, sizeof n, "in_amp_%d", i); shot(d, n); }
+        tap(UB_MOD); tap(UB_MOD); CHECK(ui_k_of(ui_item) == PX_NPAR + 1, "bass input: MOD twice: INPUT"); ui_render(); shot(d, "in_amp_edit");
+        { static uint16_t w[240 * 240]; memcpy(w, fb, sizeof w); full(); CHECK(!memcmp(w + 240 * 30, fb + 240 * 30, 240 * 210 * 2), "bass input: drawn in steps as drawn whole"); }
+        sim_pk = -14; px_in_trim = t0; PRESET = p0; ui_mode = M_CHAIN; ui_item = 0; full();
     }
     /* the EQ's analyser: the sound just after the EQ, through the engine itself */
     {

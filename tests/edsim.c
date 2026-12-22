@@ -130,6 +130,8 @@ static uint32_t master_vol = 80;
 static int bat_mv = 3920, bat_usb_mv = 0;
 static int32_t bat_raw[5] = {612, 1, 0, 3, 91};   /* bat_read's raw values (the tuner page shows them) */
 static int bat_pct = -1;                /* (-1: the gauge from bat_mv) */
+static int sim_pk = -14;                /* the input's peaks (INPUT's meter) */
+static int a_peak_db(void) { return sim_pk; }
 static int a_level_db(int ch) { return ch ? -84 : -62; }
 static uint8_t a_pf[PX_NBLK + 1] = {0};   /* v38: CPU per block (the tuner's footer) */
 static uint32_t a_wcut;                    /* v39: wet blocks cut short */

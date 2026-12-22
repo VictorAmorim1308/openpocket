@@ -89,6 +89,13 @@ static int a_level_db(int ch)
     if (m < 1e-20f) return -199;
     return (int)(4.3429448f * logf(m) - 0.5f);         /* 10 log10 */
 }
+/* v53: the input's peaks, for INPUT's meter: up at once, down 24 dB a second */
+static volatile float a_ipk;
+static int a_peak_db(void)
+{
+    const float m = a_ipk * (1.0f / 8388608.0f);
+    return m < 1e-5f ? -100 : (int)(8.6858896f * logf(m) - 0.5f);   /* 20 log10 */
+}
 static volatile float a_gain = 0.64f;                  /* MASTER volume (knob), applied at the output */
 static volatile uint32_t a_load, a_peak, a_blocks;     /* DSP load in % */
 /* v40.4: the smoothed loads' sums (the load x 8). Smoothed in whole per cent, (load * 7 + pct) / 8 rounded down at every
@@ -612,15 +619,18 @@ static void a_block(const uint8_t *data, int len)      /* a guitar block: its DS
     const uint32_t *s = (const uint32_t *)data;
     uint32_t n = (uint32_t)len / 8u;                   /* 2 32-bit words per frame */
     if (n > A_FR) n = A_FR;
-    float sl = 0.0f, sr = 0.0f;
+    float sl = 0.0f, sr = 0.0f, pk = a_ipk * 0.9927f;
     for (uint32_t i = 0; i < n; i++) {
         float l = (float)((int32_t)(s[2u * i] << 8) >> 8), r = (float)((int32_t)(s[2u * i + 1u] << 8) >> 8);
         sl += l * l; sr += r * r;
+        const float al = l < 0.0f ? -l : l;
+        if (al > pk) pk = al;
         a_in[i] = l * (0.5f / 8388608.0f);             /* guitar = L channel only (like the official fw); R carries
                                                           only noise (~ -77 dBFS, measured v26). x0.5: same level
                                                           as the old (L + R) / 2, settings are unchanged */
     }
     for (uint32_t i = n; i < A_FR; i++) a_in[i] = 0.0f;
+    a_ipk = pk;
     if (n) {                                           /* input levels L / R (tuner screen) */
         a_lvl[0] += (sl / (float)n - a_lvl[0]) * 0.0625f;
         a_lvl[1] += (sr / (float)n - a_lvl[1]) * 0.0625f;
