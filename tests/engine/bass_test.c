@@ -7,8 +7,8 @@
  *     turn the lows upside down: what CLN PHASE is for);
  *  4. BASS CHORUS keeps a 41 Hz low E untouched and moves a 1 kHz tone;
  *  5. BASS PEQ's mid reaches 40 Hz and its texts read in Hz;
- *  5b, 5c. BASS OCTAVE and OC-2: every partial of a plucked note comes out at half, a quarter or twice its pitch, at its
- *     own level, and nothing between them; 5d. they sound from the attack on, on every note of a fast line;
+ *  5b, 5c. BASS OCTAVE and OC-2: a plucked note comes out at half, a quarter or twice its pitch, with the octave's own
+ *     partials and nothing between them; 5d. they sound from the attack on, on every note of a fast line;
  *  6. the tuner (firmware/px_audio.h, its code copied here) reads the strings of a 5-string bass within 2 cents. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -377,15 +377,15 @@ int main(void)
                 p.p[PX_B_PITCH][0] = 0; p.p[PX_B_PITCH][1] = up ? 0 : 100; p.p[PX_B_PITCH][2] = up ? 100 : 0;
                 p.p[PX_B_PITCH][3] = 100; p.p[PX_B_PITCH][4] = 0;
                 run_plain(&p, in, out, 132288);
-                /* the note's 1st and 3rd partials, shifted. SUB: its 2nd, which would fall on the note itself, taken away; (under
-                 * 30 Hz the octave is let go) */
+                /* UP: the note's partials, shifted. SUB: the octave's own (f/2, 3f/2, 5f/2) as loud as the note, and none on the note */
                 const float m0 = up ? 2.0f : 0.5f;
                 const float d1 = 20 * log10f(tone(out, m0 * HZ[k]) / tone(in, HZ[k])), d3 = 20 * log10f(tone(out, 3 * m0 * HZ[k]) / tone(in, 3 * HZ[k]));
                 const float d2 = 20 * log10f(tone(out, 2 * m0 * HZ[k]) / tone(in, 2 * HZ[k]));
                 char m[160];
                 snprintf(m, sizeof m, "%s %.1f Hz, %s: its partials at %.1f and %.1f Hz, %+.1f and %+.1f dB; at %.1f Hz %+.1f dB",
                          NM[k], HZ[k], up ? "UP +1" : "SUB -1", m0 * HZ[k], 3 * m0 * HZ[k], d1, d3, 2 * m0 * HZ[k], d2);
-                CHECK((d1 > (up ? -5.0f : 0.0f) || (!up && HZ[k] < 60.0f)) && d1 < 11.0f && d3 > -4.0f && d3 < 10.0f && (up ? d2 > -4.0f : d2 < d3 - 15.0f), m);
+const float odd = 20 * log10f((tone(out, m0 * HZ[k]) + tone(out, 3 * m0 * HZ[k]) + tone(out, 5 * m0 * HZ[k])) / (tone(in, HZ[k]) + tone(in, 2 * HZ[k])));
+                CHECK(up ? d1 > -5.0f && d1 < 9.0f && d3 > -4.0f && d3 < 9.0f && d2 > -4.0f : odd > -4.0f && odd < 12.0f && d2 < odd - 15.0f && d2 < d3 - 15.0f, m);
             }
         }
     }
@@ -414,7 +414,7 @@ int main(void)
             const float a3 = tone(out, 3 * f);
             snprintf(m, sizeof m, "OC-2, %.1f Hz: OCT %d at %.1f Hz, %+.1f dB on the note's; its 2nd %+.1f, 3rd %+.1f dB beside it, between them %.0f dB", HZ[k], o, f,
                      20 * log10f(a1 / tone(in, HZ[k])), 20 * log10f(a2 / a1), 20 * log10f(a3 / a1), 20 * log10f(bad / (a1 + a3)));
-            CHECK((a1 > tone(in, HZ[k]) || f < 40.0f) && a2 < 0.3f * (a1 + a3) && bad < 0.1f * (a1 + a3), m);
+            CHECK(a1 + a3 > tone(in, HZ[k]) && a2 < 0.3f * (a1 + a3) && bad < 0.1f * (a1 + a3), m);
         }
     }
 #endif

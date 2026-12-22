@@ -12,7 +12,7 @@ Os outros blocos continuam no firmware, só que desligados nos presets de baixo.
 | --- | --- |
 | EQ, tipo **BASS PEQ** | LOW (shelf em 80 Hz, ±12 dB) · MID FREQ (**40 Hz a 4 kHz**) · MID GAIN (±12 dB) · MID Q (0.4 a 6.0) · HIGH (shelf em 3,5 kHz, ±12 dB). O PARAMETRIC original só descia até 150 Hz. |
 | CAB, tipo **USER IR** | Ganhou **BLEND** (0 = só amp+IR, 100 = só a outra fonte) e **BLEND SRC**, que escolhe a fonte: **DI** é o baixo limpo pego na entrada do amp, então o BLEND doseia o amp e o IR juntos. **AMP** é a saída do amp sem o IR, então o BLEND doseia só a caixa. **DI INV** e **AMP INV** são as mesmas fontes com a polaridade invertida. |
-| PITCH, tipo **BASS OCTAVE** | Oitavador: a sua própria corda lida na metade da velocidade, só com os harmônicos da oitava (v55). **DRY · SUB −1 · UP +1 · SUB TONE** (o brilho do sub, 80 Hz a 1 kHz) |
+| PITCH, tipo **BASS OCTAVE** | Oitavador: a sua própria corda, invertida a cada volta da onda, como no pedal clássico de 1982, sem atraso (v55). **DRY · SUB −1 · UP +1 · SUB TONE** (o brilho do sub, 80 Hz a 1 kHz) |
 | MOD, tipo **BASS CHORUS** | RATE · DEPTH · MIX · **X-OVER** (50 a 500 Hz). Abaixo do X-OVER o grave passa seco, no estilo dos chorus de baixo. |
 | Afinador | Agora lê de **27,6 Hz a 551 Hz**: Si grave (30,9 Hz) do baixo de 5 cordas, Mi grave (41,2 Hz) e harmônicos na 12ª casa. O original começava em 61 Hz. |
 | Presets | 01 DI LIMPO · 02 AMP 1 · 03 AMP 1 BLEND · 04 AMP 2 · 05 AMP 2 BLEND · 06 GROWL · 07 SLAP · 08 CHORUS · 09 AMP 3 · 10 AMP 4 · 11 OITAVA · 12–52 USER (EQ → U1 → IR1, tudo flat) |
