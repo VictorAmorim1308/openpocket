@@ -395,8 +395,226 @@ static int bass_play(const char *d)
     ui_render(); shot(d, "bass_vol"); tap(UB_PUSH); ui_turn(1, 1); ui_render(); shot(d, "bass_vol_edit"); tap(UB_PUSH);
     static const uint8_t LV[4] = {0, 67, 68, 100};
     for (int i = 0; i < 4; i++) { PRESET.p[PX_B_GATE][PX_PATCH_LEVEL] = LV[i]; ui_render(); shot(d, "bass_vol_at"); }
-    ui_enter_block(PX_B_AMP); full(); shot(d, "bass_amp_page");
+    /* the pedals' own pages: every type, every setting through its range: the texts fit, nothing is left undrawn, and what is
+     * drawn step by step is what is drawn whole */
+    PRESET.p[PX_B_CAB][0] = (uint8_t)px_ir_knob(1); PRESET.p[PX_B_AMP][0] = (uint8_t)px_nam_knob(PX_NAM_NFACT + 2);
+    for (int i = 0; i < 6; i++) {
+        const int b = USED[i];
+        ui_mode = M_CHAIN; ui_enter_block((uint32_t)b); PRESET.on[b] = 1;
+        for (int t = 0; t < (px_type_fixed(b) >= 0 ? 1 : px_ntypes(b)); t++) {
+            char l[12], v[16];
+            PRESET.type[b] = (uint8_t)(px_type_fixed(b) >= 0 ? px_type_fixed(b) : t); ui_mode = M_BLOCK; ui_item = 0; full();
+            for (int q = 0; q < 240 * 240; q++) CHECK(fb[q] != POISON, "a pedal's page: a pixel is never drawn");
+            const int n = ui_np();
+            const uint32_t lw = b == PX_B_EQ ? 47 : n - (px_type_fixed(b) >= 0) <= 3 ? 80 : n - (px_type_fixed(b) >= 0) == 4 ? 100 : 78;
+            for (int k = 0; k < n; k++) {
+                if (ui_list_n(b, PRESET.type[b], k)) continue;
+                if (!ui_g7() && ft_width(&FT_SM, pg_name(k, l)) > lw) { printf("a pedal's page: the label %s does not fit\n", pg_name(k, l)); return 1; }
+                if (b == PX_B_EQ && !ui_g7() && ft_width(&FT_SM, pg_sub(k, l)) > lw) { printf("the EQ's page: %s does not fit\n", pg_sub(k, l)); return 1; }
+                if (ui_g7()) px_g7_init(&PRESET);
+                const uint8_t was0 = *ui_pv(k);
+                for (int x = 0; x <= 100; x++) {
+                    *ui_pv(k) = (uint8_t)x; pg_value(k, v);
+                    if (ft_width(&FT_SM, v) > (b == PX_B_EQ ? 47u : lw == 80u ? 36u : 30u)) { printf("a pedal's page: %s of %s does not fit its knob\n", v, ui_pname(k)); return 1; }
+                }
+                *ui_pv(k) = was0;
+            }
+            for (int k = 0; k < ui_nitems() + 1; k++) { ui_turn(1, 0); ui_render(); }
+            ui_push(); ui_render(); if (ui_mode == M_EDIT && ui_k_of(ui_item) > 0) for (int q = 0; q < 5; q++) { ui_turn(1, 1); ui_render(); }
+            memcpy(was, fb, sizeof was); full();
+            CHECK(!memcmp(was, fb, sizeof was), "a pedal's page: drawn in steps it differs from drawn whole");
+        }
+        PRESET.type[b] = (uint8_t)(b == PX_B_PITCH ? PX_PIT_BASSOCT : b == PX_B_EQ ? PX_EQ_BASS : b == PX_B_COMP ? 1 : px_type_fixed(b) >= 0 ? px_type_fixed(b) : 0);
+        ui_mode = M_BLOCK; ui_item = b == PX_B_CAB ? 0u : 2u; full(); shot(d, "bass_page");
+        if (b == PX_B_AMP) {                               /* the knob goes over the AMP's page as the eye does; INPUT is the pedal's, whatever the preset */
+            static const char *const N[6] = {"INPUT", "GAIN", "LEVEL", "LOW 100 HZ", "MID 600 HZ", "HIGH 3 KHZ"};
+            ui_item = 0;
+            for (int q = 0; q < 6; q++) { ui_turn(1, 0); CHECK(!strcmp(ui_pname(ui_k_of(ui_item)), N[q]), "the AMP's page: the order of its knobs"); ui_render(); shot(d, "bass_amp_sel"); }
+            ui_turn(1, 0); CHECK(ui_item == 1u, "the AMP's page: ON after the last knob"); ui_render(); shot(d, "bass_amp_on");
+            ui_turn(1, 0); ui_render(); shot(d, "bass_amp_model"); ui_turn(1, 0); ui_push(); for (int q = 0; q < 5; q++) ui_turn(1, 0);
+            CHECK(px_in_trim > 50, "INPUT turns the pedal's trim"); ui_render(); shot(d, "bass_amp_input_edit"); ui_push();
+            const uint8_t tr = px_in_trim; load_preset(7); CHECK(px_in_trim == tr, "INPUT stays from preset to preset");
+            px_in_trim = 50; load_preset(cur_preset); PRESET.on[b] = 1; ui_item = 2; full();
+        }
+        if (b == PX_B_PITCH) { PRESET.type[b] = PX_PIT_OC2; full(); shot(d, "bass_oc2"); PRESET.type[b] = PX_PIT_BASSOCT; full(); }
+        if (b == PX_B_AMP) { ui_push(); ui_turn(1, 1); ui_render(); shot(d, "bass_page_edit"); ui_push(); ui_item = 1; PRESET.on[b] = 0; ui_render(); shot(d, "bass_page_off"); PRESET.on[b] = 1; }
+        if (b == PX_B_EQ) {                                /* GEB-7: sliders */
+            const px_preset_t p0 = PRESET;
+            PRESET.type[b] = PX_EQ_G7; PRESET.p[PX_B_REVERB][1] = 0;
+            for (int k = 0; k < PX_G7_N; k++) if (ft_width(&FT_SM, SL_LB[k]) > 240u / PX_G7_N) { printf("GEB-7: %s: %u px in %d\n", SL_LB[k], (unsigned)ft_width(&FT_SM, SL_LB[k]), 240 / PX_G7_N); return 1; }
+            ui_item = 0; full(); for (int k = 0; k < PX_G7_N; k++) CHECK(*ui_pv(k) == 50, "GEB-7: flat until it is set");
+            CHECK(PRESET.p[PX_B_REVERB][1] == 0, "GEB-7: looking at it writes nothing");
+            shot(d, "bass_g7_flat");
+            static const int V[PX_G7_N] = {62, 66, 38, 34, 56, 64, 40, 55};
+            for (int k = 0; k < PX_G7_N; k++) {
+                ui_mode = M_BLOCK; ui_item = (uint32_t)k + 2u; ui_push();
+                while (*ui_pv(k) != V[k] && *ui_pv(k) != V[k] + 1) ui_turn(V[k] > 50 ? 1 : -1, 0);
+                ui_push(); ui_render();
+            }
+            memcpy(was, fb, sizeof was); full(); CHECK(!memcmp(was, fb, sizeof was), "GEB-7: drawn in steps it is drawn whole");
+            CHECK(!memcmp(p0.p[b], PRESET.p[b], PX_NPAR), "GEB-7 leaves the other EQs' settings");
+            {
+                px_bq f[10]; CHECK(px_tone_bq(b, &PRESET, f) == 7, "GEB-7: seven filters");
+            }
+            ui_item = 5; ui_render(); shot(d, "bass_g7_sel"); ui_push(); ui_render(); shot(d, "bass_g7_edit"); ui_push(); ui_item = 9; ui_render(); shot(d, "bass_g7_level");
+            PRESET = p0; full();
+        }
+        if (b == PX_B_EQ) { ui_item = 4; ui_push(); PRESET.p[b][2] = 70; ui_render(); shot(d, "bass_page_eq_edit"); }
+    }
+    ui_home();
+    /* HOME on a pedal of the board lifts it: the knob moves it, PUSH drops it, HOME puts it back; two quick PUSHes do not */
+    cur_preset = 4; load_preset(4); for (int i = 0; i < 6; i++) PRESET.on[USED[i]] = 1;
+    ui_blk = PX_B_COMP; ui_pvol = 0; full();
+    {
+        const px_preset_t p0 = PRESET;
+        tap(UB_PUSH); hold(0, 60); tap(UB_PUSH); CHECK(ui_mode == M_EDIT, "bass: two quick PUSHes: the page, then its setting; no MOVE"); tap(UB_HOME);
+        CHECK(ui_mode == M_CHAIN, "bass: HOME leaves the page"); ui_render(); shot(d, "bass_home");
+        tap(UB_HOME); CHECK(ui_mode == M_MOVE, "bass: HOME on a pedal: MOVE"); ui_render(); shot(d, "bass_lifted"); ui_turn(1, 0); CHECK(memcmp(p0.order, PRESET.order, PX_NBLK), "bass: MOVE moves");
+        hold(0, 300); ui_render(); shot(d, "bass_lifted_blink"); memcpy(was, fb, sizeof was); ui_status("DSP 42%", 0); tap(UB_HOME); CHECK(ui_mode == M_CHAIN && !memcmp(p0.order, PRESET.order, PX_NBLK), "bass: HOME again puts it back");
+        tap(UB_HOME); ui_turn(1, 0); tap(UB_PUSH); CHECK(ui_mode == M_CHAIN && memcmp(p0.order, PRESET.order, PX_NBLK), "bass: PUSH drops it there"); PRESET = p0;
+        ui_pvol = 1; tap(UB_HOME); CHECK(ui_mode == M_LIST, "bass: HOME on VOL: the preset list"); tap(UB_HOME); ui_pvol = 0;
+    }
+    /* the EQ's analyser: the sound just after the EQ, through the engine itself */
+    {
+        static px_engine en;
+        static float bi[64], bo[64];
+        for (int b = 0; b < PX_NBLK; b++) PRESET.on[b] = 0;
+        PRESET.type[PX_B_EQ] = PX_EQ_BASS; memset(PRESET.p[PX_B_EQ], 50, 5); px_engine_init(&en, 44100.0f); px_engine_set(&en, &PRESET);
+        ui_mode = M_BLOCK; ui_blk = PX_B_EQ; ui_item = 2; full(); CHECK(px_an_on, "the analyser runs on the EQ's page");
+        static const float TF[3] = {55.0f, 440.0f, 4000.0f};
+        uint32_t now = 100000; double ph = 0;
+        for (int on = 0; on < 2; on++) for (int t = 0; t < 3; t++) {
+            PRESET.on[PX_B_EQ] = (uint8_t)on; px_engine_set(&en, &PRESET);
+            for (int bl = 0; bl < 700; bl++) {
+                for (int i = 0; i < 64; i++) { ph += 6.283185307 * TF[t] / 44100.0; bi[i] = 0.1f * (float)sin(ph); }
+                px_engine_process(&en, bi, bo, 64);
+                if (bl % 4 == 0) { now += 6; ui_buttons(now, 0); ui_render(); }
+            }
+            int top = 0; for (int i = 1; i < SP_N; i++) if (sp_h[i] > sp_h[top]) top = i;
+            const float hz = gr_hz(GR_PX0 + top * SP_W + SP_W / 2), want = 40.0f + 4.328f * logf(hz * 0.01f);
+            if (getenv("AN")) { printf("on %d tone %g top %g h %d want %g:", on, TF[t], hz, sp_h[top], want); for (int i = 0; i < SP_N; i++) printf(" %d", sp_h[i]); puts(""); }
+            CHECK(hz > TF[t] / 1.2f && hz < TF[t] * 1.2f, "the analyser: a tone's bar is the highest");
+            CHECK(sp_h[top] > want - 8.0f && sp_h[top] < want + 2.0f, "the analyser: its level");
+        }
+        for (int bl = 0; bl < 100; bl++) { now += 20; ui_buttons(now, 0); ui_render(); }
+        for (int i = 0; i < SP_N; i++) CHECK(!sp_h[i], "the analyser: no sound, no bars");
+        PRESET.on[PX_B_EQ] = 1; PRESET.p[PX_B_EQ][0] = 65; PRESET.p[PX_B_EQ][1] = 55; PRESET.p[PX_B_EQ][2] = 28; PRESET.p[PX_B_EQ][4] = 68; px_engine_set(&en, &PRESET); ui_render();
+        static const float NT[3] = {41.2f, 82.4f, 146.8f};
+        for (int nt = 0; nt < 3; nt++) {                  /* a plucked string: its harmonics, the high ones dying first */
+            for (int bl = 0; bl < (getenv("LIVE") ? 700 : 130); bl++) {
+                for (int i = 0; i < 64; i++) {
+                    const double t = (bl * 64 + i) / 44100.0; double v = 0;
+                    for (int h = 1; h < 40; h++) v += sin(6.283185307 * NT[nt] * h * t) * fabs(sin(h * 0.55)) / h * exp(-t * (1.5 + h * 0.7));
+                    bi[i] = (float)(0.22 * v);
+                }
+                px_engine_process(&en, bi, bo, 64);
+                if (bl % 4 == 0) { now += 6; ui_buttons(now, 0); ui_render(); if (getenv("LIVE") && bl % 40 == 0) shot(getenv("LIVE"), "live"); }
+            }
+            shot(d, "bass_eq_live");
+        }
+        memcpy(was, fb, sizeof was); ui_status("DSP 42%", 0); uint8_t kh[SP_N]; memcpy(kh, sp_h, sizeof kh); full(); memcpy(sp_h, kh, sizeof kh);
+        CHECK(!memcmp(was + 240 * 64, fb + 240 * 64, 240 * 64 * 2), "the analyser: the bars drawn one by one are the graph drawn whole");
+        {
+            static const int V[PX_G7_N] = {62, 66, 38, 34, 56, 64, 40, 55};
+            PRESET.type[PX_B_EQ] = PX_EQ_G7; px_g7_init(&PRESET); for (int k = 0; k < PX_G7_N; k++) *px_g7_at(&PRESET, k) = (uint8_t)V[k];
+            px_engine_set(&en, &PRESET); ui_mode = M_EDIT; ui_item = 5; ui_render();
+            for (int bl = 0; bl < 100; bl++) {
+                for (int i = 0; i < 64; i++) {
+                    const double t = (bl * 64 + i) / 44100.0; double v = 0;
+                    for (int h = 1; h < 60; h++) v += sin(6.283185307 * 55.0 * h * t) * fabs(sin(h * 0.55)) / h * exp(-t * (1.5 + h * 0.5));
+                    bi[i] = (float)(0.22 * v);
+                }
+                px_engine_process(&en, bi, bo, 64);
+                if (bl % 4 == 0) { now += 6; ui_buttons(now, 0); ui_render(); }
+            }
+            shot(d, "bass_g7_live");
+        }
+        ui_home(); ui_render(); CHECK(!px_an_on, "the analyser rests on the other screens"); ui_blk = PX_B_COMP; hold(0, 1000);
+    }
+    /* the feet change the preset from any screen of the board, and leave nothing behind on the next one */
+    for (int st = 0; st < 4; st++) {
+        cur_preset = 4; load_preset(4); PRESET.on[PX_B_GATE] = 0; ui_mode = M_CHAIN; ui_blk = PX_B_AMP; PRESET.on[PX_B_AMP] = 1; ui_pvol = 0; full();
+        if (st == 0) { ui_pvol = 1; ui_push(); } else if (st == 1) ui_move_start(); else if (st == 2) ui_pvol = 2; else { ui_pvol = 2; ui_push(); }
+        tap(UB_FSUP); ui_render();
+        CHECK(cur_preset == 5 && ui_mode == M_CHAIN && ui_pvol != 2, "bass: a footswitch while setting the volume, moving or adding: the next preset, on HOME");
+        const uint8_t lv = PRESET.p[PX_B_GATE][PX_PATCH_LEVEL]; ui_turn(1, 0); CHECK(PRESET.p[PX_B_GATE][PX_PATCH_LEVEL] == lv, "bass: the knob goes on setting the volume, of another preset");
+        hold(0, 300);
+    }
     printf("bass PLAY: ok\n");
+    return 0;
+}
+/* every control on every screen: where it leads. Printed as a table (build/uisim_b DIR buttons) */
+static const char *bs_name(void)
+{
+    static char b[64];
+    static const char *const M[] = {"HOME", "PAGE", "EDIT", "TUNER", "SAVE", "MOVE", "MIDI", "LIST", "DIAG", "VOL-EDIT", "NAME", "ADD"};
+    snprintf(b, sizeof b, "%s", M[ui_mode]);
+    if (ui_mode == M_CHAIN) snprintf(b, sizeof b, "HOME:%s", ui_pvol == 1 ? "VOL" : ui_pvol == 2 ? "+" : bp_label((int)ui_blk));
+    else if (ui_mode == M_BLOCK || ui_mode == M_EDIT) snprintf(b, sizeof b, "%s:%s/%s", M[ui_mode], bp_label((int)ui_blk), ui_item == 1u ? (PRESET.on[ui_blk] ? "ON" : "OFF") : ui_k_of(ui_item) < 0 ? "TYPE" : ui_pname(ui_k_of(ui_item)));
+    else if (ui_mode == M_ADD) snprintf(b, sizeof b, "ADD:%s", bp_label(bp_add));
+    size_t n = strlen(b); snprintf(b + n, sizeof b - n, " #%u", cur_preset + 1u);
+    return b;
+}
+static void bs_go(int st)
+{
+    static const uint8_t ON[4] = {PX_B_COMP, PX_B_EQ, PX_B_AMP, PX_B_CAB};
+    hold(0, 1000);
+    if (ui_mode == M_TUNER) tuner_close();
+    if (ui_mode == M_DIAG) diag_close();
+    if (ui_mode == M_SAVE) save_close();
+    if (ui_mode == M_NAME) { name_done(0); save_close(); }
+    if (ui_mode == M_MIDI) midi_close();
+    if (ui_mode == M_LIST) list_close();
+    cur_preset = 4; load_preset(4); bp_slot = ~0u; ui_kept_slot = ~0u;
+    for (int b = 0; b < PX_NBLK; b++) PRESET.on[b] = 0;
+    for (int i = 0; i < 4; i++) PRESET.on[ON[i]] = 1;
+    st_get(4, &ui_ref);
+    ui_mode = M_CHAIN; ui_item = 0; ui_pvol = 0; ui_blk = PX_B_COMP; full();
+    switch (st) {
+    case 1: ui_pvol = 1; break;
+    case 2: ui_pvol = 2; break;
+    case 3: ui_pvol = 1; ui_mode = M_PVOL; break;
+    case 4: ui_pvol = 2; ui_push(); break;
+    case 5: ui_move_start(); break;
+    case 6: ui_mode = M_BLOCK; ui_item = 0; break;
+    case 7: ui_mode = M_BLOCK; ui_item = 1; break;
+    case 8: ui_mode = M_BLOCK; ui_item = 2; break;
+    case 9: ui_mode = M_EDIT; ui_item = 2; break;
+    case 10: list_open(); break;
+    case 11: save_open(); break;
+    case 12: save_open(); name_open(); break;
+    case 13: midi_open(); break;
+    case 14: tuner_open(); break;
+    case 15: diag_open(); break;
+    }
+    ui_render();
+}
+static int bass_buttons(void)
+{
+    static const char *const ST[16] = {"HOME, a pedal", "HOME, VOL", "HOME, +", "VOL being set", "ADD", "MOVE", "PAGE, type", "PAGE, ON", "PAGE, a knob", "EDIT", "LIST", "SAVE", "NAME", "MIDI", "TUNER", "DIAG"};
+    static const char *const CT[17] = {"knob right", "knob left", "PUSH", "PUSH held", "PUSH twice", "HOME", "HOME held", "FX", "FX held", "MOD", "AMP", "CAB", "DLY", "REV", "foot R", "foot L", "both feet"};
+    for (int s = 0; s < 16; s++) {
+        printf("\n== %s\n", ST[s]);
+        for (int c = 0; c < 17; c++) {
+            bs_go(s);
+            const px_preset_t p0 = PRESET;
+            char from[64]; snprintf(from, sizeof from, "%s", bs_name());
+            if (c < 2) ui_turn(c ? -1 : 1, 0);
+            else if (c == 2) tap(UB_PUSH);
+            else if (c == 3) hold(1u << UB_PUSH, 900);
+            else if (c == 4) { tap(UB_PUSH); hold(0, 80); tap(UB_PUSH); }
+            else if (c == 5) tap(UB_HOME);
+            else if (c == 6) hold(1u << UB_HOME, 750);
+            else if (c == 7) tap(UB_FX);
+            else if (c == 8) hold(1u << UB_FX, 850);
+            else if (c < 14) { static const uint8_t B[5] = {UB_MOD, UB_AMP, UB_CAB, UB_DLY, UB_REV}; tap(B[c - 9]); }
+            else if (c == 14) tap(UB_FSUP);
+            else if (c == 15) tap(UB_FSDN);
+            else { hold(1u << UB_FSUP, 50); hold(1u << UB_FSUP | 1u << UB_FSDN, 50); }
+            ui_render();
+            printf("  %-11s -> %s%s\n", CT[c], bs_name(), cur_preset == 4 && memcmp(&p0, &PRESET, sizeof p0) ? "  (sound changed)" : "");
+        }
+    }
     return 0;
 }
 #endif
@@ -404,6 +622,7 @@ int main(int argc, char **argv)
 {
 #if PX_BASS
     if (bass_play(argc > 1 ? argv[1] : ".")) return 1;
+    if (argc > 2 && !strcmp(argv[2], "buttons")) return bass_buttons();
     if (argc > 2) return 0;                             /* (the bass screens alone) */
 #endif
     const char *d = argc > 1 ? argv[1] : ".";

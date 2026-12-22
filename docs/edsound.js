@@ -102,14 +102,14 @@ function dialsOf(p, b, n) {
   return out;
 }
 function gear(p, b, kind) {
-  const v = p.p[b];
+  const ten = kind === "eq" && isG7(p, b), v = ten ? G7_HZ.map((_, k) => g7Get(p, k)) : p.p[b];
   // a label that fits under a knob: "LOW 100 HZ" -> LOW 100, "MID GAIN" -> GAIN (the EQ's middle band is told by its word)
   const short = (n) => { const w = n.replace(/\s*\(.*\)$/, "").replace(/\s*K?HZ$/, "").split(/\s+/); return (w[0] === "MID" && w[1] && /^[A-Z]/.test(w[1]) ? w[1] : w.slice(0, 2).join(" ")).slice(0, 10); };
   const dial = ([k, name]) => h("span", { class: "dial", "data-k": k, title: name, style: `--v:${v[k]}` }, h("i"), h("small", { text: short(name) }));
   const slider = ([k, name]) => h("span", { class: "sld", "data-k": k, title: name, style: `--v:${v[k]}` }, h("i"), h("small", { text: short(name).split(" ")[0].slice(0, 4) }));
   if (kind === "amp") return [h("span", { class: "face" }, h("span", { class: "dials" }, dialsOf(p, b, 5).map(dial)))];
   if (kind === "cab") return [h("span", { class: "grille" }, h("i"), h("i"), h("i"), h("i"))];
-  if (kind === "eq") return [h("span", { class: "screws" }), h("span", { class: "led" }), h("span", { class: "slds" }, dialsOf(p, b, 6).map(slider))];
+  if (kind === "eq") return [h("span", { class: "screws" }), h("span", { class: "led" }), h("span", { class: "slds" }, (ten ? G7_NAME.slice(0, 7).map((n, k) => [k, n]) : dialsOf(p, b, 6)).map(slider))];
   return [h("span", { class: "screws" }), h("span", { class: "led" }), h("span", { class: "dials" }, dialsOf(p, b, 3).map(dial))];
 }
 // a setting changed in the editor: the gear's dial or slider follows (a list, as the AMP's capture: the whole board)
@@ -356,7 +356,15 @@ function renderPage(fromPush) {
         box.append(row);
       }
     });
-    if (!T.params.length) box.append(h("p", { class: "dim", text: "This type has no settings." }));
+    if (isG7(p, b)) G7_NAME.forEach((name, k) => {
+      const ctl = h("input", { type: "range", id: `pg7_${k}`, min: 0, max: 100, step: 1, "aria-label": name });
+      const go = () => { showG7(k); g7Send(k, +ctl.value); renderGraph(); };
+      ctl.oninput = go;
+      const step = (d) => h("button", { type: "button", class: "nudge", tabIndex: -1, "aria-label": `${name} ${d < 0 ? "down" : "up"} one step`,
+        onclick: () => { ctl.value = Math.max(0, Math.min(100, +ctl.value + d)); go(); } }, icon(d < 0 ? "minus" : "plus"));
+      knobsOf(box).append(knobCell(name, ctl.id, ctl, step, true));
+    });
+    else if (!T.params.length) box.append(h("p", { class: "dim", text: "This type has no settings." }));
     if (ampLevel(b)) {   // OpenPocket Bass: the AMP's LEVEL, kept in the SFX block (not in the chain)
       AMP_X.forEach(([name, k]) => {
         const ctl = h("input", { type: "range", id: `pampx${k}`, min: 0, max: 100, step: 1, "aria-label": name });
@@ -369,6 +377,7 @@ function renderPage(fromPush) {
     box.dataset.sig = sig;
   }
   if (ampLevel(b)) for (const [, k] of AMP_X) { const c = $(`pampx${k}`); if (document.activeElement !== c) c.value = p.p[SFX][k]; showAmpX(k); }
+  if (isG7(p, b)) G7_NAME.forEach((_, k) => { const c = $(`pg7_${k}`); if (document.activeElement !== c) c.value = g7Get(p, k); showG7(k); });
   T.params.forEach((_, k) => {
     const c = $(`p${k}`), v = p.p[b][k];
     if (c.type === "range") { if (!(fromPush && (c.dataset.held || (document.activeElement === c && pendingParam)))) c.value = v; }
@@ -403,6 +412,26 @@ function bqDb([b0, b1, b2, a0, a1, a2], f) {
   const nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2), dr = a0 + a1 * c1 + a2 * c2, di = -(a1 * s1 + a2 * s2);
   return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
 }
+// GEB-7: seven bands and LEVEL, +-15 dB, kept in blocks the bass chain does not use (engine/px_dsp.h px_g7_*: MOD, DELAY;
+// REVERB 1 and 2 mark them as written: unmarked, all at 0 dB)
+const G7_HZ = [50, 120, 400, 500, 800, 4500, 10000], G7_Q = [1.1, 1.1, 1.7, 1.7, 1.5, 1, 1];
+const G7_NAME = ["50 HZ", "120 HZ", "400 HZ", "500 HZ", "800 HZ", "4.5 KHZ", "10 KHZ", "LEVEL"];
+const g7At = (k) => (k < 5 ? [8, k] : [9, k - 5]);
+const g7Marked = (p) => p.p[10][1] === 77 && p.p[10][2] === 33;
+const g7Get = (p, k) => { const [b, i] = g7At(k); return g7Marked(p) ? p.p[b][i] : 50; };
+const isG7 = (p, b) => blk(b).label === "EQ" && typeOf(p, b).name === "GEB-7";
+function g7Send(k, v) {   // (the pedal marks them itself, at the first one written)
+  const p = app.st.preset, [b, i] = g7At(k);
+  if (!g7Marked(p)) { for (let j = 0; j < G7_NAME.length; j++) { const [c, n] = g7At(j); p.p[c][n] = 50; } p.p[10][1] = 77; p.p[10][2] = 33; }
+  sendParam(b, i, v);
+}
+function showG7(k) {
+  const c = $(`pg7_${k}`); if (!c) return;
+  const db = (+c.value - 50) * 0.3;
+  c.style.setProperty("--p", `${c.value}%`);
+  if (c._knob) c._knob();
+  c.closest(".prm").querySelector(".val").textContent = `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`;
+}
 // the EQ type's filters and its points [{ f, q, db, kind }], from the type's name (the pedal's catalogue) and its five values
 function eqBands(name, v) {
   const d = (k) => (v[k] - 50) * 24 / 100, x = (k) => v[k] / 100;
@@ -414,15 +443,17 @@ function eqBands(name, v) {
 }
 function renderGraph() {
   const box = $("eqgraph"), b = app.focus, p = app.st.preset, B = blk(b);
-  const bands = B.label === "EQ" ? eqBands(typeOf(p, b).name, p.p[b]) : null;
+  const ten = isG7(p, b), top = ten ? 13000 : 8000;
+  const bands = ten ? G7_HZ.map((f, k) => ["peak", f, G7_Q[k], (g7Get(p, k) - 50) * 0.3]) : B.label === "EQ" ? eqBands(typeOf(p, b).name, p.p[b]) : null;
+  const lev = ten ? (g7Get(p, 7) - 50) * 0.3 : 0;
   box.hidden = !bands;
   if (!bands) return;
-  const W = 640, H = 170, x0 = 34, x1 = W - 10, yc = H / 2, k = 6, lx = (f) => x0 + (x1 - x0) * Math.log(f / 30) / Math.log(8000 / 30);
+  const W = 640, H = 170, x0 = 34, x1 = W - 10, yc = H / 2, k = 6, lx = (f) => x0 + (x1 - x0) * Math.log(f / 30) / Math.log(top / 30);
   const filt = bands.map(([kind, f, q, db]) => bqDesign(kind, f, q, db));
   const pts = [];
   for (let i = 0; i <= 160; i++) {
-    const f = 30 * (8000 / 30) ** (i / 160);
-    const db = Math.max(-13.5, Math.min(13.5, filt.reduce((a, c) => a + bqDb(c, f), 0)));
+    const f = 30 * (top / 30) ** (i / 160);
+    const db = Math.max(-13.5, Math.min(13.5, filt.reduce((a, c) => a + bqDb(c, f), lev)));
     pts.push(`${lx(f).toFixed(1)},${(yc - db * k).toFixed(1)}`);
   }
   const NS = "http://www.w3.org/2000/svg", el = (t, a) => { const e = document.createElementNS(NS, t); for (const [n, v] of Object.entries(a)) e.setAttribute(n, v); return e; };
@@ -437,7 +468,7 @@ function renderGraph() {
   }
   svg.append(el("polyline", { points: pts.join(" "), class: "c" }));
   for (const [kind, f, , db] of bands) {
-    const y = yc - Math.max(-12, Math.min(12, filt.reduce((a, c) => a + bqDb(c, f), 0))) * k;
+    const y = yc - Math.max(-12, Math.min(12, filt.reduce((a, c) => a + bqDb(c, f), lev))) * k;
     svg.append(el("circle", { cx: lx(f), cy: y, r: 5, class: kind === "peak" ? "pk" : "sh" }));
     void db;
   }

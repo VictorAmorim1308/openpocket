@@ -391,6 +391,40 @@ int main(void)
         }
     }
 
+#if PX_BASS
+    printf("5c. OC-2\n");
+    {
+        CHECK(!strcmp(px_type_name(PX_B_PITCH, PX_PIT_OC2), "OC-2") && px_nparams(PX_B_PITCH, PX_PIT_OC2) == 3, "OC-2: its name, 3 settings (DIRECT, OCT 1, OCT 2)");
+        static const float HZ[] = {41.20f, 73.42f, 130.81f, 311.13f};
+        static float in[132300], out[132300];
+        for (unsigned k = 0; k < 4; k++) for (int o = 1; o <= 2; o++) {   /* a note plucked over a low E that rings, its 2nd harmonic loud */
+            double ph = 0, pe = 0;
+            const float h2 = HZ[k] < 80.0f ? 1.0f : 0.5f, h1 = HZ[k] < 80.0f ? 0.25f : 1.0f;
+            for (int i = 0; i < 132300; i++) {
+                const float en = 0.4f * expf(-(float)(i % 44100 + (i >= 88200 ? 44100 : 0)) / 40000.0f);
+                if (i < 44100) { in[i] = en * (0.25f * sinf((float)pe) + sinf(2 * (float)pe + 0.7f)); pe += 6.28318530718 * 41.2 / 44100.0; if (pe > 6.28318530718) pe -= 6.28318530718; }
+                else { in[i] = en * (h1 * sinf((float)ph) + h2 * sinf(2 * (float)ph + 0.7f) + 0.4f * sinf(3 * (float)ph + 1.9f)); ph += 6.28318530718 * HZ[k] / 44100.0; if (ph > 6.28318530718) ph -= 6.28318530718; }
+            }
+            px_preset_t p;
+            memset(&p, 0, sizeof p); px_order_default(p.order);
+            p.on[PX_B_GATE] = 1; p.p[PX_B_GATE][PX_PATCH_LEVEL] = 50;
+            p.on[PX_B_PITCH] = 1; p.type[PX_B_PITCH] = PX_PIT_OC2; p.p[PX_B_PITCH][o] = 100;
+            run_plain(&p, in, out, 132288);
+            float pw[6];
+            for (int c = 0; c < 6; c++) {
+                const float co = 2.0f * cosf(6.2831853f * HZ[k] / (float)(1 << o) * (float)(c + 1) / 44100.0f);
+                double s0, s1 = 0, s2 = 0;
+                for (int i = 55125; i < 99225; i++) { s0 = out[i] + co * s1 - s2; s2 = s1; s1 = s0; }
+                pw[c] = (float)(s1 * s1 + s2 * s2 - co * s1 * s2);
+            }
+            float other = 0;
+            for (int c = 1; c < 6; c++) if (pw[c] > other) other = pw[c];
+            char m[140];
+            snprintf(m, sizeof m, "OC-2, %.1f Hz: OCT %d is %.1f dB above its own strongest harmonic", HZ[k], o, 10 * log10f(pw[0] / other));
+            CHECK(10 * log10f(pw[0] / other) > 4.0f, m);
+        }
+    }
+#endif
     printf("6. tuner\n");
     {
         static const float HZ[] = {30.87f, 41.20f, 55.00f, 73.42f, 98.00f, 130.81f, 196.0f, 261.6f};

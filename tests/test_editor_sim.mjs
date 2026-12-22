@@ -52,6 +52,16 @@ try {
   ok(gone === 0 && !onAfter, `x takes it off the board (and off) [${gone} ${onAfter}]`);
   if (await p.locator("#tiles .g-amp").count() === 0) { await p.locator("#tiles .addb").last().click(); await p.locator("#menu button", { hasText: "BASS AMP" }).click(); await p.waitForTimeout(500); }
   ok(await p.locator("#tiles .g-amp select.tsw").count() === 1 && await p.isHidden("#block .type"), "the AMP's capture is chosen on the AMP on the board");
+  // the EQ's GEB-7: seven bands and LEVEL in the editor, the same on the pedal
+  if (await p.locator("#tiles .g-eq").count() === 0) { await p.locator("#tiles .addb").last().click(); await p.locator("#menu button", { hasText: "EQUALIZER" }).click(); await p.waitForTimeout(500); }
+  await p.locator("#tiles .g-eq select.tsw").selectOption({ label: "GEB-7" });
+  await p.waitForTimeout(600);
+  ok(await p.locator("#params .kn").count() === 8, "GEB-7: seven bands and LEVEL as knobs");
+  await p.evaluate(() => { const c = document.getElementById("pg7_5"); c.value = 80; c.dispatchEvent(new Event("input", { bubbles: true })); });
+  await p.waitForTimeout(700);
+  const q7 = (await state()).preset.p;
+  ok(q7[9][0] === 80 && q7[8].every((v) => v === 50) && q7[9][1] === 50 && q7[9][2] === 50 && q7[10][1] === 77, `GEB-7: 4.5 kHz set in the editor is set on the pedal, the others flat [${q7[8]} ${q7[9]} ${q7[10]}]`);
+  if (process.env.SHOT) await p.locator("#block").screenshot({ path: process.env.SHOT });
   const lit = await p.evaluate(() => { const d = document.querySelector("#simdock canvas").getContext("2d").getImageData(0, 0, 240, 240).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) n++; return n; });
   ok(lit > 5000, "the dock shows the pedal's screen");
   ok(!errs.length, `no page errors ${errs.slice(0, 3).join(" | ")}`);

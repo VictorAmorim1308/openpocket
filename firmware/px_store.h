@@ -34,7 +34,8 @@ typedef char st_size_check[(sizeof(px_preset_t) < ST_SLOT && ST_NSLOT == 52u) ? 
 #endif
 
 /* pad[0]: the MIDI settings (px_midi.h, px_midi_cfg_pack); 0 = the defaults, which is what every earlier save wrote.
- * pad[1] (v42): bit 0 = USB AUDIO on (px_midi.h, px_ua_on); the other bits 0. 0 = off, as every earlier save wrote */
+ * pad[1] (v42): bit 0 = USB AUDIO on (px_midi.h, px_ua_on); the other bits 0. 0 = off, as every earlier save wrote
+ * pad[2] (v46): the INPUT trim (px_in_trim) + 1, 1..101; 0 = 50 (0 dB), as every earlier save wrote */
 typedef struct { uint32_t magic, seq; uint16_t crc; uint8_t ver, nslot, last, pad[3]; } st_hdr_t;   /* 16 B */
 static uint8_t st_slot[ST_NSLOT][ST_SLOT] __attribute__((aligned(4)));
 static uint32_t st_seq, st_cur;                 /* sequence of the copy in use, its base (0: none yet) */
@@ -136,6 +137,7 @@ static void st_load(void)
             st_last = h.last;
             st_midi = h.pad[0];
             st_usb = h.pad[1];
+            px_in_trim = h.pad[2] >= 1u && h.pad[2] <= 101u ? (uint8_t)(h.pad[2] - 1u) : 50u;
             bh = h;
         }
     }
@@ -149,6 +151,7 @@ static void st_load(void)
         st_last = 0;
         st_midi = 0;
         st_usb = 0;
+        px_in_trim = 50;
     }
     if (st_last >= ST_NSLOT) st_last = 0;
     if (best && bh.ver < 3u) st_types_v34();        /* saved before v34: the old amp / drive / cab numbers */
@@ -187,7 +190,7 @@ static int st_commit(void)
     int rc = 0;
     if (!st_ok) return -1;
     memset(&h, 0, sizeof h);
-    h.magic = ST_MAGIC; h.seq = st_seq + 1u; h.crc = (uint16_t)st_crc(); h.ver = ST_VER; h.nslot = ST_NSLOT; h.last = st_last; h.pad[0] = st_midi; h.pad[1] = st_usb;
+    h.magic = ST_MAGIC; h.seq = st_seq + 1u; h.crc = (uint16_t)st_crc(); h.ver = ST_VER; h.nslot = ST_NSLOT; h.last = st_last; h.pad[0] = st_midi; h.pad[1] = st_usb; h.pad[2] = (uint8_t)(px_in_trim + 1u);
     st_audio_hold(1);
     if (fl_erase4k(base, &k) || fl_erase4k(base + 0x1000u, &k)) rc = -2;
     for (k = ST_S0N; !rc && k < ST_NSLOT; k++)

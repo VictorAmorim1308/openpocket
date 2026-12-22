@@ -48,7 +48,7 @@ float px_amp_band_hz(int band, int v);    /* OpenPocket Bass: the one type a blo
 
 enum { PX_CMP_SQUASH, PX_CMP_STUDIO, PX_CMP_OPTO, PX_CMP_SWELL, PX_CMP_COUNT };
 enum { PX_PIT_OCTAVER, PX_PIT_POLYOCT, PX_PIT_WHAMMY, PX_PIT_HARMONY, PX_PIT_DETUNE,
-       PX_PIT_BASSOCT, PX_PIT_COUNT };   /* BASS OCTAVE (OpenPocket Bass): analog, one note at a time */
+       PX_PIT_BASSOCT, PX_PIT_OC2, PX_PIT_COUNT };   /* BASS OCTAVE (OpenPocket Bass): analog, one note at a time */
 enum { PX_SFX_AUTOWAH, PX_SFX_LFOWAH, PX_SFX_RING, PX_SFX_CRUSH, PX_SFX_SLICER, PX_SFX_LOFI, PX_SFX_SYNTH, PX_SFX_COUNT };
 enum { PX_DRV_TS9, PX_DRV_KLON, PX_DRV_M77, PX_DRV_HM2, PX_DRV_COUNT };
 enum { PX_AMP_TWIN, PX_AMP_AC15, PX_AMP_JCM900, PX_AMP_JCM2000, PX_AMP_MARK4, PX_AMP_SHIRLEY, PX_AMP_PROMOD,
@@ -73,7 +73,7 @@ enum { PX_CAB_112JN, PX_CAB_212BLUE, PX_CAB_412GB, PX_CAB_412T75, PX_CAB_412V30,
 #define PX_IR_TAPS 2000
 enum { PX_SYN_ORGAN, PX_SYN_CHURCH, PX_SYN_STRINGS, PX_SYN_CHOIR, PX_SYN_MONO, PX_SYN_PWM, PX_SYN_BASS,
        PX_SYN_12STR, PX_SYN_ACOUSTIC, PX_SYN_SITAR, PX_SYN_BARI, PX_SYN_COUNT };
-enum { PX_EQ_5BAND, PX_EQ_GEQ, PX_EQ_PARAM, PX_EQ_BASS, PX_EQ_COUNT };   /* BASS PEQ: OpenPocket Bass */
+enum { PX_EQ_5BAND, PX_EQ_GEQ, PX_EQ_PARAM, PX_EQ_BASS, PX_EQ_G7, PX_EQ_COUNT };   /* BASS PEQ: OpenPocket Bass */
 enum { PX_MOD_CHORUS, PX_MOD_DIMENSION, PX_MOD_FLANGER, PX_MOD_PHASE90, PX_MOD_STONE, PX_MOD_UNIVIBE,
        PX_MOD_OPTOTREM, PX_MOD_BIASTREM, PX_MOD_HARMTREM, PX_MOD_ROTARY, PX_MOD_VIBRATO,
        PX_MOD_BASSCHO, PX_MOD_COUNT };   /* BASS CHORUS (OpenPocket Bass): the lows below X-OVER stay dry */
@@ -112,6 +112,21 @@ int         px_preset_count(void);
 int         px_nam_model(int v);
 int         px_nam_knob(int model);
 int32_t    *px_nam_scratch(void);
+extern unsigned char px_in_trim;                      /* the INPUT trim, 0..100: 50 = 0 dB, +-12 dB, into the NAM capture. The bass's, not a preset's */
+/* the EQ page's analyser: while px_an_on, the engine leaves the sound just after the EQ here (22.05 kHz, 1.0 = 8192) */
+#define PX_AN_N 2048u
+extern short px_an[PX_AN_N];
+extern volatile unsigned px_an_w;                      /* samples written so far (the next one's place: & (PX_AN_N - 1)) */
+extern volatile unsigned char px_an_on;
+/* OpenPocket Bass: the EQ's GEB-7: the bands of Boss's bass equalizer, 50, 120, 400, 500, 800 Hz, 4.5 and 10 kHz, and a
+ * LEVEL, +-15 dB each (its manual; the widths are ours: it gives none). 8 settings, the EQ block has 5: they are kept in
+ * blocks that the bass chain does not use (MOD 0..4, DELAY 0..2), so the other EQ types keep theirs; REVERB 1 and 2 mark them
+ * as written. Unmarked (another use left something there): all in the middle, 0 dB. */
+#define PX_G7_N 8
+extern const float px_g7_hz[PX_G7_N - 1];
+int  px_g7_get(const px_preset_t *p, int k);          /* setting k, 0..100 (50: 0 dB) */
+void px_g7_init(px_preset_t *p);                      /* before one is written: marks them, all 50 if they were not */
+unsigned char *px_g7_at(px_preset_t *p, int k);       /* where it is kept */
 extern int  px_nam_users_off;                         /* 1: the user NAM slots load nothing (the firmware's safe mode) */                    /* bench: the NAM ring memory as scratch (PXN_TEST_WORDS+) */
 int         px_nam_check(uint32_t (*ticks)(void));    /* start-up: NAM routines checked, then (ticks given) its
                                                          fastest way to run chosen (1 = hand routines in use) */
@@ -236,7 +251,7 @@ typedef struct {
     float amp_sag, amp_sagk, amp_pw, amp_pwn, amp_out;
     /* NAM (v37): one model at a time (its network and history: px_dsp.c, outside this struct) */
     int   amp_nam, nam_idx;                            /* AMP type is NAM; the model loaded (-1: none) */
-    float nam_in_g, nam_out_g;
+    float nam_in_g, nam_out_g; int in_trim;            /* in_trim: the px_in_trim that nam_in_g was made with */
     float nam_buf[PX_MAX_BLOCK];
     /* cabinet */
     px_bq cab[8]; float cab_g; int cab_n;
@@ -246,7 +261,7 @@ typedef struct {
     int   ir_slot;                                     /* v38: the IR loaded (-1: none; its spectra: px_dsp.c) */
     px_bq ir_lo, ir_hi;                                /* its LOW CUT and HIGH CUT */
     /* eq */
-    px_bq eq[5]; int eq_n;
+    px_bq eq[10]; int eq_n;
     /* modulation */
     float mod_buf[2048]; int mod_w;
     float mod_ph, mod_inc, mod_depth, mod_mix, mod_fb, mod_base, mod_sweep, mod_shape;

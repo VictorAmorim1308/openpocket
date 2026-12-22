@@ -163,6 +163,7 @@ static void ed_handle(const uint8_t *a, uint32_t n)   /* a: the args, after the 
         uint32_t b = a[0], v = a[3];
         if (a[1] == 0u) {
             if (a[2] >= PX_NPAR) return;
+            if (b >= PX_B_MOD && b <= PX_B_REVERB && PX_BASS_UI && PRESET.type[PX_B_EQ] == PX_EQ_G7) px_g7_init(&PRESET);   /* (its bands, px_dsp.h) */
             PRESET.p[b][a[2]] = (uint8_t)(v > 100u ? 100u : v);
             v = PRESET.p[b][a[2]];
         } else if (a[1] == 1u) {

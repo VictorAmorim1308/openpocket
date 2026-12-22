@@ -683,7 +683,7 @@ static uint32_t ui_hash(void)                          /* hash of the whole pres
     const uint8_t *b = (const uint8_t *)&PRESET;
     uint32_t h = 2166136261u;
     for (uint32_t i = 0; i < sizeof(PRESET); i++) h = (h ^ b[i]) * 16777619u;
-    return h;
+    return (h ^ px_in_trim) * 16777619u;               /* (and the INPUT trim, which is no preset's) */
 }
 static int a_wait(volatile uint8_t *v, uint8_t until, uint32_t ms)   /* 1 = *v reached until within ms */
 {

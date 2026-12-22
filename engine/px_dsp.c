@@ -81,6 +81,7 @@ static struct {
     float oct_trk, oct_pk, oct_nk, oct_pkd, oct_amp, oct_ak, oct_fc;   /* BASS OCTAVE: the tracking filter's top, the */
     float oct_fe, oct_se, oct_be, oct_fka, oct_fkr, oct_sk;            /* peaks held for the trigger, the sub's level; the */
     int oct_hold, oct_lt, oct_rn, oct_rt, oct_rc;               /* (oct_rn, oct_rt, oct_rp..: the raw period, before the tracking filter) */
+    float o2_f1, o2_f2, o2_prev, o2_fc; int o2_arm;   /* OC-2: the two flip-flops, the filtered note before, the note its filters are set for; armed: turn at the next zero */
     float oct_rp, oct_rnk, oct_rprev, oct_ug;                                              /* input's fast and slow envelopes (a new note), the */
 } pxb;                                                                 /* filtered one's (the octave up's level) */
 float *px_cln_w;
@@ -387,9 +388,14 @@ static const char *const PN_DET[] = {"CENTS", "MIX"};
  * sub's brightness: 60 Hz round .. 600 Hz buzzy). (A 5th setting, TRACK, capped the tracking: it lost the high notes; the
  * tracking now covers the whole neck by itself.) */
 static const char *const PN_BOCT[] = {"DRY", "SUB -1", "UP +1", "SUB TONE"};
+/* OpenPocket Bass: OC-2, after Boss's octave of 1982. Its octaves are the player's own note, filtered, turned upside down
+ * every other cycle (OCT 1) and that again every other cycle of its own (OCT 2): half and a quarter of the note, with the
+ * note's dynamics, where the other dividers mix in a square wave. The settings in BASS OCTAVE's order (its pedal has them the
+ * other way round), so that going from one to the other keeps the mix */
+static const char *const PN_OC2[] = {"DIRECT", "OCT 1", "OCT 2"};
 static const tdef T_PITCH[PX_PIT_COUNT] = {
     {"OCTAVER", 5, PN_OCT}, {"POLY OCTAVE", 3, PN_POLY}, {"WHAMMY", 3, PN_WHAM}, {"HARMONIZER", 2, PN_HARM},
-    {"DETUNE", 2, PN_DET}, {"BASS OCTAVE", 4, PN_BOCT}};
+    {"DETUNE", 2, PN_DET}, {"BASS OCTAVE", 4, PN_BOCT}, {"OC-2", 3, PN_OC2}};
 
 static const char *const PN_AWAH[] = {"SENS", "RESO", "RANGE", "DECAY"};
 static const char *const PN_LWAH[] = {"RATE", "DEPTH", "RESO", "CENTER"};
@@ -510,7 +516,7 @@ static const char *const PN_GEQ[] = {"80 HZ", "240 HZ", "750 HZ", "2.2 KHZ", "6.
 static const char *const PN_PEQ[] = {"LOW 100 HZ", "MID FREQ", "MID GAIN", "MID Q", "HIGH 5 KHZ"};   /* (the shelves' corners) */
 static const char *const PN_BPEQ[] = {"LOW 80 HZ", "MID FREQ", "MID GAIN", "MID Q", "HIGH 3.5 KHZ"};
 static const tdef T_EQ[PX_EQ_COUNT] = {{"5 BAND", 5, PN_EQ5}, {"GRAPHIC 5", 5, PN_GEQ}, {"PARAMETRIC", 5, PN_PEQ},
-    {"BASS PEQ", 5, PN_BPEQ}};   /* OpenPocket Bass: low shelf 80 Hz, mid 40 Hz..4 kHz, high shelf 3.5 kHz */
+    {"BASS PEQ", 5, PN_BPEQ}, {"GEB-7", 0, 0}};   /* (GEB-7: px_g7_*) */   /* OpenPocket Bass: low shelf 80 Hz, mid 40 Hz..4 kHz, high shelf 3.5 kHz */
 
 /* ========================================================== modulation ===== */
 static const char *const PN_RDM[] = {"RATE", "DEPTH", "MIX"};
@@ -576,8 +582,8 @@ const char *px_block_label(int b) { return (b >= 0 && b < PX_NBLK) ? BLK_LABEL[b
 const char *px_block_name(int b)  { return (b >= 0 && b < PX_NBLK) ? BLK_NAME[b] : "?"; }
 int px_ntypes(int b)
 {
-    static const uint8_t N[PX_NBLK] = {1, PX_CMP_COUNT, PX_PIT_COUNT, PX_SFX_COUNT, PX_DRV_COUNT, PX_AMP_NTYPES,
-                                       PX_CAB_COUNT, PX_EQ_COUNT, PX_MOD_COUNT, PX_DLY_COUNT, PX_REV_COUNT,
+    static const uint8_t N[PX_NBLK] = {1, PX_CMP_COUNT, PX_BASS ? PX_PIT_COUNT : PX_PIT_OC2, PX_SFX_COUNT, PX_DRV_COUNT, PX_AMP_NTYPES,
+                                       PX_CAB_COUNT, PX_BASS ? PX_EQ_COUNT : PX_EQ_G7, PX_MOD_COUNT, PX_DLY_COUNT, PX_REV_COUNT,
                                        PX_SYN_COUNT};
     return (b >= 0 && b < PX_NBLK) ? N[b] : 1;
 }
@@ -1060,6 +1066,7 @@ static void rc_pitch(px_engine *e)
         bq_highpass(&e->oct_uphp, sr, 60.0f, 0.7f);
         e->oct_dry = f01(q[0]); e->oct_s1 = f01(q[1]) * 2.5f; e->oct_s2 = f01(q[2]) * 2.5f; e->oct_up = f01(q[3]) * 2.0f;
         break;
+    case PX_PIT_OC2:                                   /* (the same tracking; its own octaves) */
     case PX_PIT_BASSOCT:                               /* OpenPocket Bass: a flip-flop divider. The tracking filter (two */
         /* low-passes, oct_ua/ub) sits at 0.8 x the note found, so the fundamental stays the strongest partial even when the
          * string's 2nd harmonic is louder (the low E and B) and the divider never counts the harmonic. A new note (the
@@ -1085,6 +1092,12 @@ static void rc_pitch(px_engine *e)
         bq_highpass(&e->oct_uphp, sr, 50.0f, 0.7f);
         pxb.oct_ea = expf(-1.0f / (0.002f * sr)); pxb.oct_er = expf(-1.0f / (0.06f * sr));
         e->oct_dry = f01(q[0]); e->oct_s1 = f01(q[1]) * 1.0f; e->oct_s2 = 0.0f; e->oct_up = f01(q[2]) * 2.5f;   /* (SUB 100: +3 dB on the note) */
+        if (t == PX_PIT_OC2) {
+            const float f0 = pxb.oct_fc * 1.25f;       /* (its filters follow the note: they leave each octave's fundamental on top) */
+            bq_lowpass(&e->oct_sublp, sr, f0 * 1.1f, 0.6f); bq_lowpass(&e->oct_sublp2, sr, f0 * 0.3f, 0.7f); pxb.o2_fc = pxb.oct_fc;
+            e->oct_s1 = f01(q[1]) * 1.5f; e->oct_s2 = f01(q[2]) * 3.2f; e->oct_up = 0.0f;
+            if (pxb.o2_f1 == 0.0f) pxb.o2_f1 = pxb.o2_f2 = 1.0f;
+        }
         break;
     case PX_PIT_POLYOCT:                               /* two delay-line shifters: -12 and +12 */
         e->ps_nv = 2; e->ps_dry = f01(q[0]);
@@ -1329,6 +1342,23 @@ int32_t *px_nam_scratch(void)
 }
 /* model m into the network: factory weights straight from flash, a user slot through the ring memory (free until
  * pxn_load clears it). 0 = loaded. */
+unsigned char px_in_trim = 50;                          /* the INPUT trim (px_dsp.h) */
+short px_an[PX_AN_N] PX_LO(px_an);                      /* the EQ page's analyser (px_dsp.h) */
+volatile unsigned px_an_w;
+volatile unsigned char px_an_on;
+static void an_put(const float *b, int n)               /* every other sample, after a short low-pass */
+{
+    static float z1, z2;
+    static int odd;
+    unsigned w = px_an_w;
+    for (int k = 0; k < n; k++) {
+        const float x = b[k], y = (x + 2.0f * z1 + z2) * 2048.0f;
+        z2 = z1; z1 = x;
+        if ((odd ^= 1)) continue;
+        px_an[w++ & (PX_AN_N - 1u)] = (short)(y > 32767.0f ? 32767.0f : y < -32767.0f ? -32767.0f : y);
+    }
+    px_an_w = w;
+}
 int px_nam_users_off;                                   /* the firmware's safe mode: a capture that fails at start-up is not loaded again */
 static int nam_load(int m, float *level_db)
 {
@@ -1463,7 +1493,8 @@ static void rc_nam(px_engine *e)
         pxb.nam_base = powf(10.0f, (lv + PX_NAM_REF_DB) * 0.05f);
     }
     /* the pedal's input (hard playing ~ -17 dBFS) -> the captures' DI level (x 1 / 0.15), then GAIN +-12 dB */
-    e->nam_in_g = (1.0f / 0.15f) * powf(10.0f, (f01(q[1]) - 0.5f) * 24.0f * 0.05f);
+    e->in_trim = px_in_trim;                           /* INPUT +-12 dB: how hard this bass hits the capture; GAIN: the preset's drive */
+    e->nam_in_g = (1.0f / 0.15f) * powf(10.0f, (f01(q[1]) + f01(px_in_trim) - 1.0f) * 24.0f * 0.05f);
 #if !PX_BASS
     bq_lowshelf(&e->ts_low, sr, 120.0f, (f01(q[2]) - 0.5f) * 20.0f);
 #endif
@@ -1863,13 +1894,34 @@ static void rc_cab(px_engine *e)
     e->cab_n = n;
 }
 
+const float px_g7_hz[PX_G7_N - 1] = {50.0f, 120.0f, 400.0f, 500.0f, 800.0f, 4500.0f, 10000.0f};
+static const float G7_Q[PX_G7_N - 1] = {1.1f, 1.1f, 1.7f, 1.7f, 1.5f, 1.0f, 1.0f};   /* (the mids narrower: they stand close) */
+#define G7_ON(p) ((p)->p[PX_B_REVERB][1] == 77u && (p)->p[PX_B_REVERB][2] == 33u)
+unsigned char *px_g7_at(px_preset_t *p, int k) { return k < 5 ? &p->p[PX_B_MOD][k] : &p->p[PX_B_DELAY][k - 5]; }
+int px_g7_get(const px_preset_t *p, int k)
+{
+    if (!G7_ON(p)) return 50;
+    const int v = k < 5 ? p->p[PX_B_MOD][k] : p->p[PX_B_DELAY][k - 5];
+    return v > 100 ? 100 : v;
+}
+void px_g7_init(px_preset_t *p)
+{
+    if (G7_ON(p)) return;
+    for (int k = 0; k < PX_G7_N; k++) *px_g7_at(p, k) = 50;
+    p->p[PX_B_REVERB][1] = 77; p->p[PX_B_REVERB][2] = 33;
+}
 static int eq_design(const px_preset_t *p, float sr, px_bq *eq)   /* the EQ block's filters, how many */
 {
     int n;
     const uint8_t *q = p->p[PX_B_EQ];
     int t = p->type[PX_B_EQ] % PX_EQ_COUNT;
 #define EQDB(k) ((f01(q[k]) - 0.5f) * 24.0f)
-    if (t == PX_EQ_5BAND) {
+    if (PX_BASS && t == PX_EQ_G7) {                   /* (LEVEL: in the first filter's gain) */
+        for (int k = 0; k < PX_G7_N - 1; k++) bq_peak(&eq[k], sr, px_g7_hz[k], G7_Q[k], (float)(px_g7_get(p, k) - 50) * 0.3f);
+        const float g = powf(10.0f, (float)(px_g7_get(p, PX_G7_N - 1) - 50) * 0.3f * 0.05f);
+        eq[0].b0 *= g; eq[0].b1 *= g; eq[0].b2 *= g;
+        n = PX_G7_N - 1;
+    } else if (t == PX_EQ_5BAND) {
         bq_lowshelf(&eq[0], sr, 100.0f, EQDB(0));
         bq_peak(&eq[1], sr, 400.0f, 1.0f, EQDB(1));
         bq_peak(&eq[2], sr, 1000.0f, 1.0f, EQDB(2));
@@ -2388,8 +2440,8 @@ int px_engine_change(const px_engine *e, const px_preset_t *p)
     const uint8_t *o = p->order;
     if (!px_order_valid(o)) { px_order_default(od); o = od; }
     if (memcmp(o, e->ord, PX_NBLK)) return PX_CH_FULL;
-    int k = 0;
     const int nam = c->type[PX_B_AMP] == PX_AMP_NAM;
+    int k = nam && e->in_trim != px_in_trim;           /* (the INPUT trim turned: a knob too) */
     for (int b = 0; b < PX_NBLK; b++) {
         if (c->type[b] != p->type[b]) return PX_CH_FULL;
         if (c->on[b] != p->on[b]) {
@@ -2433,12 +2485,14 @@ void px_engine_knobs(px_engine *e, const px_preset_t *p)
         case PX_B_AMP: rc_amp(e); break;
         case PX_B_CAB: rc_cab(e); break;
         case PX_B_EQ: rc_eq(e); break;
-        case PX_B_MOD: if (!PX_BASS) rc_mod(e); break;
-        case PX_B_DELAY: if (!PX_BASS) rc_delay(e); break;
-        case PX_B_REVERB: if (!PX_BASS) rc_reverb(e); break;
+        case PX_B_MOD: if (!PX_BASS) rc_mod(e); else rc_eq(e); break;   /* (Bass: GEB-7's settings) */
+        case PX_B_DELAY: if (!PX_BASS) rc_delay(e); else rc_eq(e); break;
+        case PX_B_REVERB: if (!PX_BASS) rc_reverb(e); else rc_eq(e); break;
         default: if (!PX_BASS) rc_syn(e); break;
         }
     }
+    if (e->in_trim != px_in_trim && p->type[PX_B_AMP] == PX_AMP_NAM) rc_amp(e);
+    e->in_trim = px_in_trim;
     px_may_load = 1;
     e->patch_g = powf(10.0f, ((float)p->p[PX_B_GATE][PX_PATCH_LEVEL] - 50.0f) * 0.3f * 0.05f);
     int any = 0;
@@ -3645,10 +3699,10 @@ PX_HOT void px_engine_part(px_engine *e, const float *in, float *out, int n, int
     int ns = 0, ip_drv = -100, ip_amp = -200;
     for (int i = 0; i < PX_NBLK; i++) {
         int b = e->ord[i];
-        if (b != PX_B_GATE && !p->on[b]) continue;
+        if (b != PX_B_GATE && !p->on[b] && !(PX_BASS && b == PX_B_EQ && px_an_on)) continue;   /* (the analyser listens there, the EQ off too) */
         if (b == PX_B_DRIVE) ip_drv = ns;
         if (b == PX_B_AMP) ip_amp = ns;
-        tr[ns] = e->btr[b];
+        tr[ns] = b == PX_B_EQ && !p->on[b] ? 1.0f : e->btr[b];
         st[ns++] = (uint8_t)b;
     }
     const float pg = e->patch_g;
@@ -3839,7 +3893,7 @@ PX_HOT void px_engine_part(px_engine *e, const float *in, float *out, int n, int
             syn_organ_run(e, syn_t == PX_SYN_ORGAN, xb, n, strim);
             goto faded;
         }
-        if (sblk == PX_B_PITCH && p->on[PX_B_PITCH] && pit_t != PX_PIT_OCTAVER && pit_t != PX_PIT_BASSOCT) {
+        if (sblk == PX_B_PITCH && p->on[PX_B_PITCH] && pit_t != PX_PIT_OCTAVER && pit_t != PX_PIT_BASSOCT && pit_t != PX_PIT_OC2) {
             pitch_run(e, pit_t == PX_PIT_WHAMMY, xb, n, strim);
             goto faded;
         }
@@ -3904,7 +3958,7 @@ PX_HOT void px_engine_part(px_engine *e, const float *in, float *out, int n, int
                     float u = px_abs(bq_run(&e->oct_bp, x));
                     u = bq_run(&e->oct_uphp, u);
                     x = x * e->oct_dry + s1 * e->oct_s1 + s2 * e->oct_s2 + u * e->oct_up;
-                } else if (pit_t == PX_PIT_BASSOCT) {   /* OpenPocket Bass */
+                } else if (pit_t == PX_PIT_BASSOCT || pit_t == PX_PIT_OC2) {   /* OpenPocket Bass */
                     const float ax = px_abs(x);
                     pxb.oct_fe += (ax - pxb.oct_fe) * (ax > pxb.oct_fe ? pxb.oct_fka : pxb.oct_fkr);
                     pxb.oct_se += (pxb.oct_fe - pxb.oct_se) * pxb.oct_sk;
@@ -3946,7 +4000,7 @@ PX_HOT void px_engine_part(px_engine *e, const float *in, float *out, int n, int
                     pxb.oct_amp += (pxb.oct_fe - pxb.oct_amp) * pxb.oct_ak;
                     if (pxb.oct_n < 1 << 20) pxb.oct_n++;
                     if (e->oct_prev <= 0.0f && b > 0.4f * pxb.oct_pk && pxb.oct_pk > 1e-7f) {
-                        e->oct_prev = 1.0f; e->oct_ff = -e->oct_ff;
+                        e->oct_prev = 1.0f; e->oct_ff = -e->oct_ff; pxb.o2_arm = 1;
                         const int T = pxb.oct_n;         /* a period: the tracking filter follows the note */
                         pxb.oct_n = 0;
                         const int same = T > pxb.oct_lt - pxb.oct_lt / 10 && T < pxb.oct_lt + pxb.oct_lt / 10;
@@ -3963,12 +4017,25 @@ PX_HOT void px_engine_part(px_engine *e, const float *in, float *out, int n, int
                             }
                         }
                     } else if (e->oct_prev > 0.0f && b < -0.4f * pxb.oct_nk) e->oct_prev = -1.0f;
-                    const float s1 = bq_run(&e->oct_sublp2, bq_run(&e->oct_sublp, e->oct_ff * pxb.oct_amp));
                     float ug = pxb.oct_amp / (e->oct_env + 1e-5f);   /* the filtered note at the input's level, its */
                     if (ug > 40.0f) ug = 40.0f;                      /* gain smoothed (the envelopes ripple at the note) */
                     pxb.oct_ug += (ug - pxb.oct_ug) * pxb.oct_sk;
+                    if (pit_t == PX_PIT_OC2) {           /* turned over where the wave crosses zero: no step, no click */
+                        if (pxb.o2_arm && pxb.o2_prev > 0.0f && b <= 0.0f) {
+                            pxb.o2_arm = 0; pxb.o2_f1 = -pxb.o2_f1; if (pxb.o2_f1 > 0.0f) pxb.o2_f2 = -pxb.o2_f2;
+                            if (pxb.oct_fc > pxb.o2_fc * 1.05f || pxb.oct_fc < pxb.o2_fc * 0.95f) {
+                                const float f0 = pxb.oct_fc * 1.25f;
+                                pxb.o2_fc = pxb.oct_fc; bq_lowpass(&e->oct_sublp, sr, f0 * 1.1f, 0.6f); bq_lowpass(&e->oct_sublp2, sr, f0 * 0.3f, 0.7f);
+                            }
+                        }
+                        pxb.o2_prev = b;
+                        const float o1 = b * pxb.oct_ug * pxb.o2_f1;
+                        x = x * e->oct_dry + bq_run(&e->oct_sublp, o1) * e->oct_s1 + bq_run(&e->oct_sublp2, o1 * pxb.o2_f2) * e->oct_s2;
+                    } else {
+                    const float s1 = bq_run(&e->oct_sublp2, bq_run(&e->oct_sublp, e->oct_ff * pxb.oct_amp));
                     const float u = bq_run(&e->oct_bp, bq_run(&e->oct_uphp, a * pxb.oct_ug));
                     x = x * e->oct_dry + s1 * e->oct_s1 + u * e->oct_up;
+                    }
                 } else {
 #if !PX_RUNS                                           /* (with the runs: pitch_run) */
                     e->ps_buf[e->ps_w] = x;
@@ -4179,6 +4246,7 @@ PX_HOT void px_engine_part(px_engine *e, const float *in, float *out, int n, int
             float g = fa;
             for (int k = 0; k < n; k++) { g += dg; xb[k] = dryb[k] + (xb[k] - dryb[k]) * g; }
         }
+        if (PX_BASS && sblk == PX_B_EQ && px_an_on) an_put(xb, n);
         if (px_clock) e->pf[sblk] += px_clock() - pt0;
     }
     if (nam && pass == 0) {

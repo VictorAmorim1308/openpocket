@@ -27,6 +27,7 @@ for (const f of ["pedal-audio.js", "pedal-input.js", "pedal-worklet.js", "px-eng
   else cpSync(src, join(OUT, f));
 }
 let page = rel(readFileSync(join(SIM, "pedal.html"), "utf8"));
+page = page.replace("Twice on the chain: MOVE. ", "").replace("HOME. On PLAY: the preset list.", "HOME. On PLAY: MOVE the pedal selected (PARA moves it, PUSH drops it); on the volume or +, the preset list.");   // (the bass build)
 page = page.replace(/<nav>[\s\S]*?<\/nav>/, '<nav><a href="../index.html">Instalar na pedaleira</a> <a href="../editor.html?sim=1">Editor (simulado)</a> ' +
   '<a href="#" id="simreset" title="Apaga os presets salvos neste simulador">Zerar o simulador</a></nav>');
 page = page.replace('import { PedalAudio, dbfs } from "./pedal-audio.js";',
