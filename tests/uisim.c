@@ -403,6 +403,7 @@ static int bass_play(const char *d)
         ui_mode = M_CHAIN; ui_enter_block((uint32_t)b); PRESET.on[b] = 1;
         for (int t = 0; t < (px_type_fixed(b) >= 0 ? 1 : px_ntypes(b)); t++) {
             char l[12], v[16];
+            if (!px_type_shown(b, t)) continue;
             PRESET.type[b] = (uint8_t)(px_type_fixed(b) >= 0 ? px_type_fixed(b) : t); ui_mode = M_BLOCK; ui_item = 0; full();
             for (int q = 0; q < 240 * 240; q++) CHECK(fb[q] != POISON, "a pedal's page: a pixel is never drawn");
             const int n = ui_np();
@@ -424,7 +425,7 @@ static int bass_play(const char *d)
             memcpy(was, fb, sizeof was); full();
             CHECK(!memcmp(was, fb, sizeof was), "a pedal's page: drawn in steps it differs from drawn whole");
         }
-        PRESET.type[b] = (uint8_t)(b == PX_B_PITCH ? PX_PIT_BASSOCT : b == PX_B_EQ ? PX_EQ_BASS : b == PX_B_COMP ? 1 : px_type_fixed(b) >= 0 ? px_type_fixed(b) : 0);
+        PRESET.type[b] = (uint8_t)(b == PX_B_PITCH ? PX_PIT_BASSOCT : b == PX_B_EQ ? PX_EQ_BASS : b == PX_B_COMP ? PX_CMP_VCA : px_type_fixed(b) >= 0 ? px_type_fixed(b) : 0);
         ui_mode = M_BLOCK; ui_item = b == PX_B_CAB ? 0u : 2u; full(); shot(d, "bass_page");
         if (b == PX_B_AMP) {                               /* the knob goes over the AMP's page as the eye does; INPUT is the pedal's, whatever the preset */
             static const char *const N[6] = {"INPUT", "GAIN", "LEVEL", "LOW 100 HZ", "MID 600 HZ", "HIGH 3 KHZ"};
@@ -437,6 +438,14 @@ static int bass_play(const char *d)
             px_in_trim = 50; load_preset(cur_preset); PRESET.on[b] = 1; ui_item = 2; full();
         }
         if (b == PX_B_PITCH) { PRESET.type[b] = PX_PIT_OC2; full(); shot(d, "bass_oc2"); PRESET.type[b] = PX_PIT_BASSOCT; full(); }
+        if (b == PX_B_COMP) {                              /* one compressor, its meter; the knob passes over the one type */
+            static const uint8_t V[5] = {45, 79, 60, 51, 62};
+            memcpy(PRESET.p[b], V, 5); ui_enter_block(PX_B_GATE); ui_enter_block(PX_B_COMP); ui_render(); CHECK(ui_item == 2u, "COMPRESSOR: opens on its first setting");
+            ui_turn(-1, 0); CHECK(ui_item == 1u, "COMPRESSOR: ON before it"); ui_turn(-1, 0); CHECK(ui_item == 6u, "COMPRESSOR: the last one before ON"); ui_turn(1, 0); ui_turn(1, 0);
+            px_comp_gr = 9.0f; full(); shot(d, "bass_comp"); memcpy(was, fb, sizeof was); px_comp_gr = 0.0f;
+            for (int q = 0; q < 12; q++) { ui_now += 50; ui_render(); } CHECK(memcmp(was, fb, sizeof was), "COMPRESSOR: the meter falls");
+            PRESET.type[b] = PX_CMP_STUDIO; PRESET.type[PX_B_EQ] = PX_EQ_5BAND; ui_render(); CHECK(PRESET.type[b] == PX_CMP_VCA && PRESET.type[PX_B_EQ] == PX_EQ_G7, "types no longer offered: the nearest one"); full();
+        }
         if (b == PX_B_AMP) { ui_push(); ui_turn(1, 1); ui_render(); shot(d, "bass_page_edit"); ui_push(); ui_item = 1; PRESET.on[b] = 0; ui_render(); shot(d, "bass_page_off"); PRESET.on[b] = 1; }
         if (b == PX_B_EQ) {                                /* GEB-7: sliders */
             const px_preset_t p0 = PRESET;

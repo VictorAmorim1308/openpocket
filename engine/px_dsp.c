@@ -374,10 +374,11 @@ static const char *const PN_GATE[] = {"THRESH", "RELEASE", "PRESET LVL"};   /* (
 static const tdef T_GATE[] = {{"NOISE GATE", 3, PN_GATE}};
 
 static const char *const PN_CMP[] = {"SUSTAIN", "ATTACK", "LEVEL", "MIX"};
+static const char *const PN_VCA[] = {"THRESHOLD", "RATIO", "ATTACK", "RELEASE", "LEVEL"};   /* OpenPocket Bass (vca_*) */
 static const char *const PN_OPTO[] = {"COMPRESS", "LEVEL", "MIX"};
 static const char *const PN_SWELL[] = {"RISE", "SENS", "LEVEL"};
 static const tdef T_COMP[PX_CMP_COUNT] = {
-    {"SQUASH", 3, PN_CMP}, {"STUDIO", 4, PN_CMP}, {"OPTO LA-2", 3, PN_OPTO}, {"SLOW SWELL", 3, PN_SWELL}};
+    {"SQUASH", 3, PN_CMP}, {"STUDIO", 4, PN_CMP}, {"OPTO LA-2", 3, PN_OPTO}, {"SLOW SWELL", 3, PN_SWELL}, {"COMPRESSOR", 5, PN_VCA}};
 
 static const char *const PN_OCT[] = {"DRY", "SUB -1", "SUB -2", "UP +1", "TONE"};
 static const char *const PN_POLY[] = {"DRY", "OCT -1", "OCT +1"};
@@ -582,7 +583,7 @@ const char *px_block_label(int b) { return (b >= 0 && b < PX_NBLK) ? BLK_LABEL[b
 const char *px_block_name(int b)  { return (b >= 0 && b < PX_NBLK) ? BLK_NAME[b] : "?"; }
 int px_ntypes(int b)
 {
-    static const uint8_t N[PX_NBLK] = {1, PX_CMP_COUNT, PX_BASS ? PX_PIT_COUNT : PX_PIT_OC2, PX_SFX_COUNT, PX_DRV_COUNT, PX_AMP_NTYPES,
+    static const uint8_t N[PX_NBLK] = {1, PX_BASS ? PX_CMP_COUNT : PX_CMP_VCA, PX_BASS ? PX_PIT_COUNT : PX_PIT_OC2, PX_SFX_COUNT, PX_DRV_COUNT, PX_AMP_NTYPES,
                                        PX_CAB_COUNT, PX_BASS ? PX_EQ_COUNT : PX_EQ_G7, PX_MOD_COUNT, PX_DLY_COUNT, PX_REV_COUNT,
                                        PX_SYN_COUNT};
     return (b >= 0 && b < PX_NBLK) ? N[b] : 1;
@@ -694,12 +695,29 @@ static float ir_lo_hz(int v) { return 20.0f * powf(20.0f, (float)v * 0.01f); }
 static float ir_hi_hz(int v) { return 20000.0f * powf(0.1f, (float)v * 0.01f); }
 /* OpenPocket Bass: BASS CHORUS's X-OVER 50..500 Hz, logarithmic (below it the bass stays dry) */
 static float bch_xo_hz(int v) { return 50.0f * powf(10.0f, (float)(v > 100 ? 100 : v) * 0.01f); }
+/* OpenPocket Bass: COMPRESSOR's settings: threshold -60..0 dBFS (a bass played hard peaks near -17), ratio 1:1..20:1 (even
+ * in what it takes off), attack 0.5..100 ms, release 20..1000 ms, level +-15 dB */
+static int vca_thr_db(int v) { return (v * 6 - 600 - 5) / 10; }
+static float vca_ratio(int v) { return 1.0f / (1.0f - (float)v * 0.0095f); }
+static float vca_att_ms(int v) { return 0.5f * expf((float)v * 0.052983174f); }
+static float vca_rel_ms(int v) { return 20.0f * expf((float)v * 0.039120230f); }
 int px_param_text(int b, int t, int k, int v, char *buf)
 {
     if (v < 0) v = 0;
     if (v > 100) v = 100;
     float x = (float)v * 0.01f;
     switch (b) {
+    case PX_B_COMP:
+        if (t == PX_CMP_VCA) {                         /* "-30", "4.0", "12", "150", "+3.6" */
+            const int one = k == 1 || (k == 2 && vca_att_ms(v) < 9.95f) || k == 4;
+            const float f = k == 0 ? (float)vca_thr_db(v) : k == 1 ? vca_ratio(v) : k == 2 ? vca_att_ms(v) : k == 3 ? vca_rel_ms(v) : (float)(v - 50) * 0.3f;
+            int d = (int)((f < 0.0f ? -f : f) * (one ? 10.0f : 1.0f) + 0.5f), i = 0;
+            if (f < 0.0f) buf[i++] = '-'; else if (k == 4 && d) buf[i++] = '+';
+            put_int(buf + i, one ? d / 10 : d, 0);
+            if (one && !(k == 4 && !d)) { while (buf[i]) i++; buf[i++] = '.'; buf[i++] = (char)('0' + d % 10); buf[i] = 0; }
+            return 1;
+        }
+        break;
     case PX_B_GATE:
         if (k == PX_PATCH_LEVEL) {                     /* "+1.5 DB": 0.3 dB a step */
             int d = (v - 50) * 3, a = d < 0 ? -d : d, i = 0;
@@ -823,7 +841,7 @@ static void bass_factory(px_preset_t *p, int idx)
 {
     base_preset(p);
     for (int b = 0; b < PX_NBLK; b++) p->on[b] = 0;
-    blk(p, PX_B_COMP, 0, PX_CMP_STUDIO, 40, 40, 70, 60, 0);   /* (off: there if wanted) */
+    blk(p, PX_B_COMP, 0, PX_CMP_VCA, 50, 70, 60, 51, 55);   /* (off, there if wanted: -30 dB, 3:1, 12 ms, 150 ms) */
     blk(p, PX_B_PITCH, 0, PX_PIT_BASSOCT, 70, 60, 0, 40, 30);
     blk(p, PX_B_GATE, 0, 0, 15, 50, 50, 0, 0);
     blk(p, PX_B_SFX, 0, 0, 50, 50, 50, 50, 0);         /* (the SFX block: the amp's LEVEL 0 dB, its bands at 100 Hz, 600 Hz, 3 kHz) */
@@ -844,9 +862,9 @@ static void bass_factory(px_preset_t *p, int idx)
         BEQ(50, 65, 67, 11, 55); UNAM(2, 68); BIR(2, 54, 60, 45); break;
     case 6: setname(p, "SLAP");                         /* lows and highs up, 500 Hz down */
         BEQ(67, 55, 25, 11, 67); UNAM(0, 45); BIR(0, 10, 0, 25);
-        blk(p, PX_B_COMP, 1, PX_CMP_STUDIO, 50, 50, 70, 60, 0); break;
+        blk(p, PX_B_COMP, 1, PX_CMP_VCA, 45, 79, 70, 45, 65); break;
     case 7: setname(p, "COMP");                         /* (was CHORUS: the modulation is gone) the compressor on */
-        UNAM(0, 50); BIR(0, 10, 50, 20); blk(p, PX_B_COMP, 1, PX_CMP_STUDIO, 45, 40, 70, 60, 0); break;
+        UNAM(0, 50); BIR(0, 10, 50, 20); blk(p, PX_B_COMP, 1, PX_CMP_VCA, 45, 79, 60, 51, 65); break;
     case 8: setname(p, "AMP 3"); UNAM(2, 50); BIR(2, 10, 50, 0); break;
     case 9: setname(p, "AMP 4"); UNAM(3, 50); BIR(3, 10, 50, 0); break;
     case 10: setname(p, "OITAVA");                      /* the octave down under the bass, a touch of the octave up */
@@ -1006,6 +1024,7 @@ static float role_val(const drv_v *d, const uint8_t *q, int role, float def)
     return def;
 }
 
+#define VCA_N 8                                        /* the compressor's gain: worked out every 8 samples, a straight line between */
 static void rc_dyn(px_engine *e)
 {
     const px_preset_t *p = &e->cur;
@@ -1037,6 +1056,12 @@ static void rc_dyn(px_engine *e)
         e->cmp_rel = expf(-1.0f / (0.6f * sr));
         e->cmp_make = db2lin(-6.0f + f01(q[1]) * 18.0f) * (1.0f + e->cmp_k * 0.15f);
         e->cmp_mix = f01(q[2]);
+        break;
+    case PX_CMP_VCA:                                   /* (per VCA_N samples; levels in dB) */
+        e->cmp_thr = (float)vca_thr_db(q[0]); e->cmp_k = f01(q[1]) * 0.95f;
+        e->cmp_att = expf(-(float)VCA_N / (0.001f * vca_att_ms(q[2]) * sr));
+        e->cmp_rel = expf(-(float)VCA_N / (0.001f * vca_rel_ms(q[3]) * sr));
+        e->cmp_make = (float)(q[4] - 50) * 0.3f;
         break;
     default:                                           /* slow gear: volume swell after each pick attack */
         e->cmp_rise = onepole_k(sr, 0.05f + f01(q[0]) * f01(q[0]) * 1.95f);
@@ -2379,12 +2404,60 @@ int px_type_fixed(int b)               /* OpenPocket Bass: AMP is always NAM, CA
     return -1;
 #endif
 }
+int px_type_shown(int b, int t)
+{
+#if PX_BASS
+    if (b == PX_B_COMP) return t == PX_CMP_VCA;
+    if (b == PX_B_EQ) return t == PX_EQ_PARAM || t == PX_EQ_BASS || t == PX_EQ_G7;
+#endif
+    (void)b; (void)t;
+    return 1;
+}
+#if PX_BASS
+static uint8_t knob_of(float v) { return (uint8_t)(v < 0.0f ? 0.0f : v > 100.0f ? 100.0f : v + 0.5f); }
+#endif
+void px_preset_fix(px_preset_t *p)
+{
+#if PX_BASS
+    for (int b = 0; b < PX_NBLK; b++) if (px_type_fixed(b) >= 0) p->type[b] = (uint8_t)px_type_fixed(b);
+    if (!px_type_shown(PX_B_EQ, p->type[PX_B_EQ])) {   /* 5 BAND, GRAPHIC 5: the GEB-7's bands fitted to their curve */
+        px_bq o[10], f[10];
+        float want[PX_G7_N - 1], v[PX_G7_N - 1];
+        const int no = eq_design(p, 44100.0f, o);
+        for (int k = 0; k < PX_G7_N - 1; k++) { want[k] = 0.0f; for (int i = 0; i < no; i++) want[k] += px_bq_db(&o[i], px_g7_hz[k]); v[k] = 0.0f; }
+        p->type[PX_B_EQ] = PX_EQ_G7;
+        p->p[PX_B_REVERB][1] = 0; px_g7_init(p);
+        for (int it = 0; it < 12; it++) {
+            const int n = eq_design(p, 44100.0f, f);
+            for (int k = 0; k < PX_G7_N - 1; k++) {
+                float is = 0.0f;
+                for (int i = 0; i < n; i++) is += px_bq_db(&f[i], px_g7_hz[k]);
+                v[k] += (want[k] - is) * 0.5f;
+            }
+            for (int k = 0; k < PX_G7_N - 1; k++) *px_g7_at(p, k) = knob_of(50.0f + v[k] / 0.3f);
+        }
+    }
+    if (!px_type_shown(PX_B_COMP, p->type[PX_B_COMP])) {   /* the earlier compressors: as much sustain and level, their attack */
+        uint8_t *q = p->p[PX_B_COMP];
+        const int t = p->type[PX_B_COMP] % PX_CMP_COUNT, opto = t == PX_CMP_OPTO, sw = t == PX_CMP_SWELL;
+        const float s = f01(q[0]), ms = opto ? 10.0f : 1.0f + f01(q[1]) * 49.0f, lv = -6.0f + f01(q[opto ? 1 : 2]) * 18.0f;
+        q[0] = knob_of(sw ? 100.0f : 70.0f - s * 40.0f);   /* (SLOW SWELL has no like here: at rest) */
+        q[1] = knob_of(sw ? 0.0f : 60.0f + s * 25.0f);
+        q[2] = knob_of(logf(ms * 2.0f) * (100.0f / 5.2983174f));
+        q[3] = opto ? 87 : 51;
+        q[4] = knob_of(sw ? 50.0f : 50.0f + (lv + s * 6.0f) / 0.3f);
+        p->type[PX_B_COMP] = PX_CMP_VCA;
+    }
+#else
+    (void)p;
+#endif
+}
 static const px_preset_t *bass_only(const px_preset_t *p, px_preset_t *t)
 {
 #if PX_BASS
     *t = *p;
     for (int b = 0; b < PX_NBLK; b++) if (!px_block_used(b)) t->on[b] = 0;
-    for (int b = 0; b < PX_NBLK; b++) if (px_type_fixed(b) >= 0) t->type[b] = (uint8_t)px_type_fixed(b);
+    px_preset_fix(t);
     return t;
 #else
     (void)t;
@@ -3473,6 +3546,32 @@ static __attribute__((noinline)) void comp_run(px_engine *e, int swell, float *x
 }
 #endif
 
+/* OpenPocket Bass: COMPRESSOR, a feed-forward one in decibels: the peak of each 8 samples against the threshold, a 6 dB soft
+ * knee, the ratio; the reduction let go at the release (its peaks held) and then smoothed by the attack, so that a low note's
+ * own cycles do not modulate the gain; the gain in straight lines. Its own log2 and 2^x (short polynomials, within 0.01 dB):
+ * nothing called out of the RAM code */
+volatile float px_comp_gr;
+static PX_AINL inline float vca_log2(float x) { union { float f; uint32_t u; } v = {x}; const int e = (int)(v.u >> 23) - 127; v.u = (v.u & 0x7FFFFFu) | 0x3F800000u; const float m = v.f; return (float)e - 2.7868458f + m * (5.0469786f + m * (-3.4926196f + m * (1.5939760f + m * (-0.4048888f + m * 0.0434313f)))); }
+static PX_AINL inline float vca_exp2(float x) { const int i = (int)(x + 128.0f) - 128; const float f = x - (float)i; union { uint32_t u; float f; } v = {(uint32_t)(i + 127) << 23}; return v.f * (1.0f + f * (0.6931472f + f * (0.2402265f + f * (0.0555041f + f * 0.0096181f)))); }
+static __attribute__((noinline)) void vca_run(px_engine *e, float *xb, int n, float strim)
+{
+    float hold = e->cmp_env, gr = e->cmp_slow, g = e->cmp_sw;
+    const float thr = e->cmp_thr, sl = e->cmp_k, att = e->cmp_att, rel = e->cmp_rel, mk = e->cmp_make;
+    for (int at = 0; at < n; at += VCA_N) {
+        const int m = n - at < VCA_N ? n - at : VCA_N;
+        float p = 1.0e-6f;
+        for (int k = 0; k < m; k++) { const float a = px_abs(xb[at + k]); if (a > p) p = a; }
+        const float ov = 6.0205999f * vca_log2(p) - thr;
+        const float w = ov <= -3.0f ? 0.0f : ov >= 3.0f ? sl * ov : sl * (ov + 3.0f) * (ov + 3.0f) * (1.0f / 12.0f);
+        hold = w > hold ? w : w + (hold - w) * rel;
+        gr = hold + (gr - hold) * att;
+        const float g1 = vca_exp2((mk - gr) * 0.16609640f) * strim, d = (g1 - g) * (1.0f / (float)VCA_N);
+        for (int k = 0; k < m; k++) { g += d; xb[at + k] *= g; }
+    }
+    e->cmp_env = hold; e->cmp_slow = gr; e->cmp_sw = g;
+    px_comp_gr = gr;
+}
+
 /* ---- v38: the delay and the reverb over a block, each type's branches decided once for the block (on the pedal a taken
  * branch costs about 8 cycles: the per-sample code had 6 to 10 of them). Each call with constants is its own copy of
  * the loop; the operations and their order are the per-sample code's, so the output is the same, bit for bit. */
@@ -3887,6 +3986,7 @@ PX_HOT void px_engine_part(px_engine *e, const float *in, float *out, int n, int
             }
             os_down(e->os_a, ub, xb, n, PX_OVERSAMPLE);
         }
+        if (PX_BASS && sblk == PX_B_COMP && cmp_t == PX_CMP_VCA) { vca_run(e, xb, n, strim); goto faded; }
         /* v40.4: the blocks that run over the block pass by pass (above); the others sample by sample, below */
 #if PX_RUNS
         if (sblk == PX_B_SYN && (syn_t == PX_SYN_ORGAN || syn_t == PX_SYN_CHURCH)) {

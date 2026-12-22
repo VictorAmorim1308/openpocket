@@ -47,7 +47,9 @@ export const toggle = (b) => setOn(b, !app.st.preset.on[b]);
 export function setType(b, t) {
   if (comparing()) return undefined;
   const n = blk(b).types.length;
+  const d = t < app.st.preset.type[b] ? -1 : 1;
   t = ((t % n) + n) % n;
+  for (let i = 0; i < n && blk(b).types[t].shown === false; i++) t = (t + d + n) % n;   // (past the types not offered)
   return act(async () => { app.st.preset.type[b] = await app.ed.setType(b, t); await sync(); renderTiles(); renderPage(); });
 }
 async function sendOrder(order) {
@@ -163,12 +165,14 @@ function removeBlock(b) {
     else { renderTiles(); renderPage(); }
   });
 }
+// the types a block offers: [type, index]
+const offered = (B) => B.types.map((t, i) => [t, i]).filter(([t]) => t.shown !== false);
 // the pedal's own chooser: its type (OCTAVE, COMP...), or the capture / IR it loads (AMP, CAB)
 function chooser(p, b) {
   const B = blk(b), T = typeOf(p, b), prm = T.params[0], opts = prm ? paramChoices(b, p.type[b], 0, prm) : null;
-  if (B.types.length > 1 && B.fixed < 0) {
+  if (offered(B).length > 1 && B.fixed < 0) {
     const sel = h("select", { class: "tsw", "aria-label": `${B.name} type`, onchange: () => setType(b, +sel.value) },
-      B.types.map((t, i) => h("option", { value: i, text: t.name })));
+      offered(B).map(([t, i]) => h("option", { value: i, text: t.name })));
     sel.value = p.type[b];
     return sel;
   }
@@ -314,14 +318,14 @@ function renderPage(fromPush) {
   $("mvl").disabled = shown.indexOf(b) <= 0; $("mvr").disabled = shown.indexOf(b) >= shown.length - 1;
   void pos;
   const sel = $("type");
-  if (sel.dataset.b !== String(b) || sel.options.length !== B.types.length) {
+  if (sel.dataset.b !== String(b) || sel.options.length !== offered(B).length) {
     sel.textContent = "";
-    B.types.forEach((t, i) => sel.append(h("option", { value: i, text: t.name })));
+    offered(B).forEach(([t, i]) => sel.append(h("option", { value: i, text: t.name })));
     sel.dataset.b = b;
   }
   sel.value = p.type[b];
   sel.setAttribute("aria-label", `${B.name} type`);
-  const one = B.types.length < 2 || B.fixed >= 0;   // (OpenPocket Bass: AMP is NAM, CAB is USER IR)
+  const one = offered(B).length < 2 || B.fixed >= 0;   // (OpenPocket Bass: AMP is NAM, CAB is USER IR)
   sel.disabled = one; $("tprev").disabled = one; $("tnext").disabled = one;
   $("block").querySelector(".type").hidden = true;   // (the type, the capture, the IR: chosen on the pedal on the board)
 

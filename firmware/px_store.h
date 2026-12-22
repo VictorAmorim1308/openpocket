@@ -166,6 +166,7 @@ static void st_get(uint32_t k, px_preset_t *p)
 {
     if (st_saved(k)) { memcpy(p, st_slot[k], sizeof *p); if (!px_order_valid(p->order)) px_order_default(p->order); }
     else px_preset_factory(p, (int)k);
+    px_preset_fix(p);                                  /* (Bass: types no longer offered) */
 }
 
 /* audio off the flash: muted output, IRQ held, the second core between jobs */

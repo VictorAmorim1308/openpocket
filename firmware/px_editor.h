@@ -143,6 +143,7 @@ static void ed_handle(const uint8_t *a, uint32_t n)   /* a: the args, after the 
                 if (px_param_text(a[0], a[1], (int)k, (int)i, t)) mask |= 1u << k;
         ed_b(a[0]); ed_b(a[1]); ed_str(px_type_name(a[0], a[1]), 31); ed_b((uint32_t)np); ed_b(mask);
         for (k = 0; k < (uint32_t)np; k++) ed_str(px_param_name(a[0], a[1], (int)k), 15);
+        ed_b(px_type_shown(a[0], a[1]) ? 1u : 0u);     /* OpenPocket Bass: 0 = not offered (an older editor stops before it) */
         break;
     }
     case ED_TEXTS: {
@@ -172,6 +173,7 @@ static void ed_handle(const uint8_t *a, uint32_t n)   /* a: the args, after the 
         } else if (a[1] == 2u) {
             uint32_t nt = (uint32_t)px_ntypes((int)b);
             PRESET.type[b] = (uint8_t)(px_type_fixed((int)b) >= 0 ? (uint32_t)px_type_fixed((int)b) : v < nt ? v : nt - 1u);
+            px_preset_fix(&PRESET);
             v = PRESET.type[b];
             ed_ui_fix();
         } else return;

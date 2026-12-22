@@ -166,6 +166,7 @@ export class Editor {
         const name = r.s(), np = r.b(), mask = r.b();
         const params = [];
         for (let k = 0; k < np; k++) params.push({ name: r.s(), texts: null });
+        const more = r.i < r.a.length;   // (BassBox Studio: is the type offered?)
         for (let k = 0; k < np; k++) {
           if (!(mask >> k & 1)) continue;
           const q = new Reader(await this.request(C.TEXTS, [b, t, k]));
@@ -173,7 +174,7 @@ export class Editor {
           const texts = []; for (let v = 0; v <= 100; v++) texts.push(q.s());
           params[k].texts = texts;
         }
-        blocks[b].types[t] = { name, params };
+        blocks[b].types[t] = { name, params, shown: more ? !!r.b() : true };
         progress(++done / total);
       }
     }

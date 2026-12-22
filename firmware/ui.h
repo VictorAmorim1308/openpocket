@@ -108,6 +108,7 @@ static void ui_invalidate(void) { uc.full = 1; }
 /* OpenPocket Bass: a block of one type (AMP, CAB: px_type_fixed) has no model row: its first setting (the capture, the
  * IR) takes that place and item 0, the others follow as items 2..; the AMP has a 6th setting, LEVEL (PX_AMP_LVL_B) */
 #define UI_MAXROW (PX_NPAR + 1)
+static int ui_many(int b) { int n = 0; for (int t = 0; t < px_ntypes(b); t++) n += px_type_shown(b, t); return n > 1 && px_type_fixed(b) < 0; }   /* a type to choose */
 static int ui_fixed(void) { return px_type_fixed((int)ui_blk) >= 0; }
 static int ui_g7(void) { return PX_BASS_UI && ui_blk == PX_B_EQ && PRESET.type[PX_B_EQ] == PX_EQ_G7; }   /* the EQ of seven bands: 8 settings, kept apart (px_g7_*) */
 static int ui_np(void) { return ui_g7() ? PX_G7_N : px_nparams((int)ui_blk, PRESET.type[ui_blk]) + (!PX_BASS_UI ? 0 : ui_blk == PX_B_AMP ? 2 : ui_blk == PX_B_GATE ? -1 : 0); }   /* (Bass: the AMP's LEVEL and INPUT; not the GATE's PRESET LVL, PLAY's dial) */
@@ -667,7 +668,7 @@ static void draw_band(int force)       /* the block's name on its colour, ON / O
 }
 static void draw_type(void)
 {
-    int sel = (UI_PAGE && ui_item == 0u), ed = sel && ui_mode == M_EDIT, many = px_ntypes((int)ui_blk) > 1 && px_type_fixed((int)ui_blk) < 0;
+    int sel = (UI_PAGE && ui_item == 0u), ed = sel && ui_mode == M_EDIT, many = ui_many((int)ui_blk);
     uint16_t bg = sel ? C_CARD : UI_BG, fg = ed ? UI_ACC : UI_TXT;
     ui_rbox(4, E_TYPE_Y - 2u, 232, 28, 5, bg, UI_BG);
     ft_box(8, E_TYPE_Y, 20, sel && many ? "<" : "", &FT_MD, UI_ACC, bg, 1);   /* (v42: no arrows on a block of one model) */
@@ -931,7 +932,7 @@ static int pg_mid(int b, int k)        /* a setting that is 0 in the middle: its
 {
     const int t = PRESET.type[b];
     return (b == PX_B_AMP && k >= 2) || (b == PX_B_EQ && !((t == PX_EQ_BASS || t == PX_EQ_PARAM) && (k == 1 || k == 3))) ||
-           (b == PX_B_PITCH && t == PX_PIT_WHAMMY && k == 0);
+           (b == PX_B_PITCH && t == PX_PIT_WHAMMY && k == 0) || (b == PX_B_COMP && k == 4);
 }
 static void pg_value(int k, char *o)   /* a setting's value, short enough for its knob: "55", "+4", "634", "5.0K" */
 {
@@ -949,6 +950,7 @@ static void pg_value(int k, char *o)   /* a setting's value, short enough for it
         return;
     }
     if (!px_param_text(b, t, k, v, o)) { num3(o, (uint32_t)v); return; }
+    if (b == PX_B_COMP && k == 4) { const int d = (v - 50) * 3, m = ((d < 0 ? -d : d) + 5) / 10; o[0] = 0; b_str(o, !m ? "" : d < 0 ? "-" : "+"); b_num(o, (uint32_t)m); return; }   /* (whole dB: the cap is small) */
     if (b == PX_B_CAB && k == 2 && v == 0) { o[0] = 'O'; o[1] = 'F'; o[2] = 'F'; o[3] = 0; return; }
     uint32_t hz = 0;
     int i = 0;
@@ -965,6 +967,7 @@ static const char *pg_name(int k, char *o)   /* its label. The AMP's bands with 
     const char *n = ui_pname(k);
     int i = 0;
     if (ui_blk == PX_B_AMP && k >= 2 && k <= 4) return AMP[k - 2];
+    if (ui_blk == PX_B_COMP) { static const char *const C[5] = {"THRESH DB", "RATIO", "ATTACK MS", "RELEASE MS", "LEVEL DB"}; return C[k < 5 ? k : 0]; }
     if (ui_blk != PX_B_EQ) return n;
     for (; i < 11 && n[i] && n[i] != ' '; i++) o[i] = n[i];
     o[i] = 0;
@@ -1041,10 +1044,29 @@ static void pg_g7(uint16_t bg)
     if (k >= 0) { char o[12]; pg_value(k, o); b_str(t, ui_pname(k)); b_str(t, "   "); b_str(t, o); b_str(t, " DB"); }
     ft_box(0, SL_Y + SL_H + 15u, 240, t, &FT_SM, UI_ACC, bg, 1);
 }
+/* COMPRESSOR: what it takes off now, as the meter of a desk's: ten lamps, 2 dB each, from the top down */
+static void pg_gr(uint32_t x, uint32_t y, uint16_t bg)
+{
+    static uint32_t t0;
+    static int last = -1;
+    const float g = PRESET.on[PX_B_COMP] ? px_comp_gr : 0.0f;
+    int n = (int)(g * 0.5f + 0.5f);
+    n = n < 0 ? 0 : n > 10 ? 10 : n;
+    const int was = pk_key[5] ? last : -1;
+    if (was >= 0 && (n == was || ui_now - t0 < 40u)) return;
+    if (was < 0) ft_box(x, y + 58u, 78, "GR", &FT_SM, ft_mix(WHT, bg, 10), bg, 1);
+    if (was > n) n = was - 1;                              /* (it falls a lamp at a time) */
+    for (int i = 0; i < 10; i++) {
+        const int on = i < n, old = i < was;
+        if (was >= 0 && on == old) continue;
+        ui_rbox(x + 25u, y + 1u + (uint32_t)i * 6u, 28, 4, 1, on ? (i < 3 ? GRN : i < 6 ? YEL : UI_ACC) : ft_mix(BLK, bg, 8), bg);
+    }
+    pk_key[5] = 1; last = n; t0 = ui_now;
+}
 static void pg_model(uint16_t bg)      /* the window: the type, or the capture / the IR with its place in the list */
 {
     const int b = (int)ui_blk, sel = ui_item == 0u, ed = sel && ui_mode == M_EDIT, t = PRESET.type[b], ln = ui_list_n(b, t, 0), ld = ui_loading_row(0);
-    const int many = ln > 0 || (px_ntypes(b) > 1 && !ui_fixed());
+    const int many = ln > 0 || ui_many(b);
     char nm[12], pl[12] = "";
     const char *n = px_type_name(b, t);
     if (ln) {
@@ -1103,6 +1125,11 @@ static void pg_draw(int force)
         return;
     }
     if (n <= 3) { for (int i = 0; i < n; i++) pg_knob(ks[i], (240u - (uint32_t)n * 80u) / 2u + (uint32_t)i * 80u, 94, 80, 72, bg); return; }
+    if (b == PX_B_COMP) {                                  /* threshold, ratio, attack; release, level and the meter */
+        for (int i = 0; i < 5; i++) pg_knob(i, 3u + (uint32_t)(i % 3) * 78u, i > 2 ? 145u : 67u, 78, 58, bg);
+        pg_gr(159, 145, bg);
+        return;
+    }
     const int c0 = n == 4 ? 2 : 3;                         /* 4: 2 + 2, 5: 3 + 2, 6: 3 + 3 */
     for (int i = 0; i < n; i++) {
         const int r = i >= c0, c = r ? i - c0 : i, m = r ? n - c0 : c0;
@@ -1115,7 +1142,8 @@ static void pg_draw(int force)
 /* ---- render: sends only what changed to the screen ---- */
 static void ui_fix_types(void)          /* OpenPocket Bass: AMP is NAM, CAB is USER IR, in every preset shown */
 {
-    for (int b = 0; b < PX_NBLK; b++) if (px_type_fixed(b) >= 0) PRESET.type[b] = (uint8_t)px_type_fixed(b);
+    px_preset_fix(&PRESET);                            /* (and the types no longer offered: the nearest one) */
+    if (PX_BASS_UI && UI_PAGE && ui_item == 0u && !ui_fixed() && !ui_many((int)ui_blk)) { ui_item = 2; ui_mode = M_BLOCK; }   /* (one type: nothing to choose there) */
 }
 static void midi_persist(void);
 static void ui_trim_keep(void)          /* the INPUT trim is the pedal's, not a preset's: kept once it is set */
@@ -1248,6 +1276,7 @@ static void ui_knob(int dd, int fast)
         }
 #endif
         p = (p + n + dd) % n;
+        if (PX_BASS_UI && p == 1 && !ui_fixed() && !ui_many((int)ui_blk)) p = (p + n + dd) % n;
         ui_item = (uint32_t)(p < 2 ? 1 - p : p);
     } else if (ui_mode == M_PVOL) {                    /* the preset's level: 50 = 0 dB, 0.3 dB a step */
         int v = PRESET.p[PX_B_GATE][PX_PATCH_LEVEL] + dd * (fast ? 5 : 1);
@@ -1256,7 +1285,10 @@ static void ui_knob(int dd, int fast)
         const int k = ui_k_of(ui_item);
         if (ui_item == 0u && k < 0) {
             int nt = px_ntypes((int)ui_blk);
-            PRESET.type[ui_blk] = (uint8_t)((PRESET.type[ui_blk] + nt + dd) % nt);
+            for (int i = 0; i < nt; i++) {             /* (past the types not offered) */
+                PRESET.type[ui_blk] = (uint8_t)((PRESET.type[ui_blk] + nt + dd) % nt);
+                if (px_type_shown((int)ui_blk, PRESET.type[ui_blk])) break;
+            }
         } else if (k >= 0) {
             int t = PRESET.type[ui_blk], ln = ui_list_n((int)ui_blk, t, k);
             if (ln) {                                  /* one filled item a detent, at any speed; it stops at the ends */

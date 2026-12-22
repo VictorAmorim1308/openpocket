@@ -37,6 +37,8 @@ enum { PX_B_GATE, PX_B_COMP, PX_B_PITCH, PX_B_SFX, PX_B_DRIVE, PX_B_AMP, PX_B_CA
 #define PX_NPAR 5
 int px_block_used(int b);
 int px_type_fixed(int b);
+int px_type_shown(int b, int t);                       /* 0: a type taken out of the choice (Bass: COMP is one compressor, EQ three types) */
+extern volatile float px_comp_gr;                      /* what the compressor takes off now, dB (its page's meter) */
 /* OpenPocket Bass: the AMP's 6th setting, LEVEL (+-12 dB), is kept in an unused block's first setting (presets keep 5 a block) */
 #define PX_AMP_LVL_B PX_B_SFX
 #define PX_AMP_LVL_K 0
@@ -46,7 +48,7 @@ int px_type_fixed(int b);
 #define PX_AMP_HIGH_HZ 3000.0f
 float px_amp_band_hz(int band, int v);    /* OpenPocket Bass: the one type a block has (AMP: NAM, CAB: USER IR), -1: chosen */    /* OpenPocket Bass: 1 = the block is in the chain (GATE COMP PITCH EQ AMP CAB) */
 
-enum { PX_CMP_SQUASH, PX_CMP_STUDIO, PX_CMP_OPTO, PX_CMP_SWELL, PX_CMP_COUNT };
+enum { PX_CMP_SQUASH, PX_CMP_STUDIO, PX_CMP_OPTO, PX_CMP_SWELL, PX_CMP_VCA, PX_CMP_COUNT };   /* COMPRESSOR: OpenPocket Bass */
 enum { PX_PIT_OCTAVER, PX_PIT_POLYOCT, PX_PIT_WHAMMY, PX_PIT_HARMONY, PX_PIT_DETUNE,
        PX_PIT_BASSOCT, PX_PIT_OC2, PX_PIT_COUNT };   /* BASS OCTAVE (OpenPocket Bass): analog, one note at a time */
 enum { PX_SFX_AUTOWAH, PX_SFX_LFOWAH, PX_SFX_RING, PX_SFX_CRUSH, PX_SFX_SLICER, PX_SFX_LOFI, PX_SFX_SYNTH, PX_SFX_COUNT };
@@ -90,6 +92,7 @@ typedef struct {
     uint8_t p[PX_NBLK][PX_NPAR];   /* 0..100 */
     uint8_t order[PX_NBLK];        /* processing (and display) order: a permutation of the block indices */
 } px_preset_t;
+void px_preset_fix(px_preset_t *p);                    /* a preset that still has such a type: the nearest one shown, set to sound close to it */
 
 void px_order_default(uint8_t *order);
 int  px_order_valid(const uint8_t *order);   /* 1 = a permutation of 0..PX_NBLK-1 */
