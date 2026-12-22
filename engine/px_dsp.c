@@ -2491,6 +2491,7 @@ void px_engine_set(px_engine *e, const px_preset_t *p)
     if (px_order_valid(p->order)) for (int i = 0; i < PX_NBLK; i++) e->ord[i] = p->order[i];
     else px_order_default(e->ord);
     px_recalc(e);
+    if (e->amp_nam && e->cur.on[PX_B_AMP] && px_nam_m.ready) pxn_settle(&px_nam_m);   /* v52: no thump */
     e->run = e->cur;                                   /* v38: nothing gliding, nothing fading */
     wl_clear(e);                                       /* v39: the lanes start empty (the output fades in) */
     e->gl_left = 0;

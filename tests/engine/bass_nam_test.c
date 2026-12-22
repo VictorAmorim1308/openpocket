@@ -73,6 +73,19 @@ int main(int argc, char **argv)
         n++;
         memset(&pxb, 0, sizeof pxb);
     }
+    {   /* v52: a capture just loaded, nothing played: no thump (pxn_settle), and the network stands still there */
+        px_preset_t p; float z[64] = {0}, y[64], d = 0;
+        px_preset_factory(&p, 1);
+        p.on[PX_B_AMP] = 1; p.p[PX_B_AMP][0] = (uint8_t)px_nam_knob(PX_NAM_NFACT);
+        pxn_mode_v = 0;
+        px_engine_init(&e, PX_SR); px_engine_set(&e, &p);
+        for (int b = 0; b < 100; b++) {
+            pxn_process(&px_nam_m, z, y, 64);
+            static float y0; if (!b) y0 = y[0];
+            for (int i = 0; i < 64; i++) if (fabsf(y[i] - y0) > d) d = fabsf(y[i] - y0);
+        }
+        if (d > 0.0f) FAIL("the network moves after its start with nothing played (%g)", d);
+    }
     printf("bass_nam_test ok: timed at start-up (%d two-core ways), %d boards the same on two cores as on one\n", two, n);
     return 0;
 }

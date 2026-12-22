@@ -87,6 +87,7 @@ void pxn_srv_end(void);
 int pxn_srv_active(void);
 uint32_t pxn_frame_ticks(void);        /* one frame through every layer on one core (ticks, timed by pxn_tune) */
 int pxn_dual(void);                     /* 1 = the mode in use wants the other core (the caller must not be it) */
+void pxn_settle(pxn_model *m);          /* the network as after a long silence (no thump at its start) */
 int pxn_tune(pxn_model *m, uint32_t (*ticks)(void), uint32_t t[PXN_MODES]);
 int pxn_mode(void);
 int pxn_post2_in_use(void);

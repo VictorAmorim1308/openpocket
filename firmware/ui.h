@@ -387,9 +387,21 @@ static void ui_dial(uint32_t x0, uint32_t y0, uint32_t n, int v, int mid, uint16
 {
     const float a = (225.0f - 2.7f * (float)v) * 0.0174532925f, ux = cosf(a), uy = -sinf(a);   /* the pointer (screen: y down) */
     const float R = (float)n * 0.5f, body = R * 0.66f, ra = R - 4.5f, hw = n >= 56u ? 3.0f : 2.5f, p0 = n >= 56u ? body - 5.5f : body - 9.0f;
+    /* v52: the square root only at the edges: a page's six knobs took it at 20,000 pixels, a wait to be seen with a capture on
+     * (the audio leaves the screen a third of the CPU). Squares of: the cap's flat part and its edge, the arc's two edges */
+    const float c0 = (body - 0.5f) * (body - 0.5f), c1 = (body + 0.5f) * (body + 0.5f), a0 = (ra - hw) * (ra - hw), a1 = (ra + hw) * (ra + hw);
     lcd_win(x0, y0, n, n);
     for (uint32_t j = 0; j < n; j++) for (uint32_t i = 0; i < n; i++) {
-        const float x = (float)i + 0.5f - R, y = (float)j + 0.5f - R, r = sqrtf(x * x + y * y), in = r - body, d = r - ra, ad = d < 0.0f ? -d : d;
+        const float x = (float)i + 0.5f - R, y = (float)j + 0.5f - R, rr = x * x + y * y;
+        if (rr >= a1 || (rr >= c1 && rr <= a0)) { lcd_px(bg); continue; }
+        if (rr < c0) {                                     /* the cap's flat part: its colour, but at the pointer */
+            const float al = x * ux + y * uy;
+            float ac = x * uy - y * ux;
+            if (ac < 0.0f) ac = -ac;
+            lcd_px(!(al > p0 && ac < 2.0f) ? cap : ac < 1.0f ? ptr : ft_mix(ptr, cap, (uint32_t)((2.0f - ac) * 16.0f)));
+            continue;
+        }
+        const float r = sqrtf(rr), in = r - body, d = r - ra, ad = d < 0.0f ? -d : d;
         const int before = x * uy - y * ux > 0.0f;       /* on the side before the pointer */
         uint16_t c = bg;
         if (in < 0.5f) {                                  /* the cap, its pointer */
@@ -1698,7 +1710,7 @@ static void tuner_open(void)
     ft_box(100, TN_BAR_Y + 18u, 40, "0", &FT_SM, UI_DIM, UI_BG, 1);
     ft_box(190, TN_BAR_Y + 18u, 40, "+50", &FT_SM, UI_DIM, UI_BG, 1);
     lcd_rect(0, F_Y, 240, 240u - F_Y, UI_PANEL);
-    ft_box(0, F_Y + 3u, 240, "ANY SWITCH: EXIT  HOLD HOME: DIAG", &FT_SM, UI_DIM, UI_PANEL, 1);
+    ft_box(0, F_Y + 3u, 240, "FX: DIAGNOSTICS   OTHERS: EXIT", &FT_SM, UI_DIM, UI_PANEL, 1);
     tn_last_note = -2; tn_last_x = -1; tn_last_c = 1000; tn_last_dir = 2;
 }
 static void tuner_close(void) { a_tmute = 0; ui_mode = M_CHAIN; lcd_rect(0, 0, 240, 240, UI_BG); uc.screen = -1; ui_invalidate(); }
@@ -1956,10 +1968,11 @@ static void diag_draw(void) { if (dg_page) diag_power(); else diag_dsp(); }
 enum { UB_FSUP, UB_FSDN, UB_PUSH, UB_HOME, UB_FX, UB_MOD, UB_AMP, UB_CAB, UB_DLY, UB_REV, UB_N };   /* a button: bit 1 << UB_x */
 enum { UA_SAVE = UB_N, UA_MOVE, UA_TUNER, UA_MIDI, UA_FEET };   /* the gestures (a button's plain press is its UB_x) */
 #define UI_HOLD_PUSH 800u              /* hold PUSH: SAVE */
-#define UI_HOLD_HOME 700u              /* hold HOME: the tuner; held on as long again: the diagnostics */
+#define UI_HOLD_HOME 500u              /* hold HOME: the tuner (v52: 0.5 s, it was 0.7) */
+#define UI_HOLD_DIAG 900u              /* held on this long more: the diagnostics (v52: or FX on the tuner) */
 #define UI_HOLD_FX   800u              /* hold FX: MIDI */
 #define UI_CLICK2    350u              /* PUSH again within this, after a click opened a block from PLAY: MOVE that block */
-#define UI_FEET      150u              /* the other footswitch within this: both, the tuner */
+#define UI_FEET      350u              /* the other footswitch within this: both, the tuner */
 static struct {
     uint32_t held, t[UB_N], clk_t, fs_t;
     uint8_t fired[UB_N], clk, clk_blk;
@@ -1976,7 +1989,7 @@ static void ui_action(int a)
     case M_SAVE: if (a == UB_PUSH) save_confirm(); else if (a == UB_HOME) save_close(); else if (a == UB_FX && sv_dest != SV_FACTORY) name_open(); return;
     case M_NAME: if (a == UB_PUSH) name_push(); else if (a == UB_HOME) name_done(0); return;
     case M_MIDI: if (a == UB_PUSH) midi_push(); else if (a == UB_HOME) midi_close(); return;
-    case M_TUNER: if (a == UA_TUNER) diag_open(); else tuner_close(); return;   /* any control leaves; HOME held on: diagnostics */
+    case M_TUNER: if (a == UA_TUNER || a == UB_FX) diag_open(); else tuner_close(); return;   /* any control leaves; HOME held on: diagnostics */
     case M_DIAG: if (a != UA_TUNER) diag_close(); return;
     case M_MOVE:
         if (PX_BASS_UI && (a == UB_FSUP || a == UB_FSDN)) { ui_move_drop(); break; }   /* (the feet change the preset from any screen of the board) */
@@ -2048,7 +2061,7 @@ static void ui_buttons(uint32_t now, uint32_t held)   /* every pass: which butto
     if (ug.clk && now - ug.clk_t >= UI_CLICK2) ug.clk = 0;
     for (int b = 0; b < UB_N; b++) {
         int timed = b == UB_PUSH || b == UB_HOME || b == UB_FX;   /* (these have a hold: they act at the release) */
-        uint32_t hold = b == UB_PUSH ? UI_HOLD_PUSH : b == UB_HOME ? UI_HOLD_HOME : UI_HOLD_FX;
+        uint32_t hold = b == UB_PUSH ? UI_HOLD_PUSH : b == UB_HOME ? (ug.fired[b] ? UI_HOLD_DIAG : UI_HOLD_HOME) : UI_HOLD_FX;
         if (dn >> b & 1u) { ug.t[b] = now; ug.fired[b] = 0; if (!timed) ui_press(b, now); }
         else if (timed && (held >> b & 1u) && (b == UB_HOME || !ug.fired[b]) && now - ug.t[b] >= hold) {
             ug.fired[b] = 1; ug.t[b] = now; ug.clk = 0;              /* (HOME: each further hold as long goes one page on) */

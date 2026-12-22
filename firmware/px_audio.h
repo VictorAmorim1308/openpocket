@@ -713,7 +713,12 @@ static void audio_apply(void)                          /* the preset to the engi
     a_swc = a_sw0;
     /* anything else: the output fades out, the engine is set (the interrupt held off meanwhile: a late block now only
      * repeats silence), and the output fades back in */
-    if (live) { a_xft = 0; for (uint32_t t = 0; a_xf != 0.0f && t < 400u; t++) fm1_delay_us(100); }   /* (40 ms at most) */
+    if (live) { a_xft = 0; for (uint32_t t = 0; a_xf != 0.0f && t < 400u; t++) fm1_delay_us(100);   /* (40 ms at most) */
+        /* v52: and until that silence is what the output plays: the DMA goes round its two blocks while the interrupt is held off,
+         * and up to v51 those were the last ones with sound, heard as a buzz for as long as the engine took to be set */
+        const uint32_t b0 = a_blocks;
+        for (uint32_t t = 0; a_blocks - b0 < 4u && t < 200u; t++) fm1_delay_us(100);
+    }
     const uint32_t t0 = fm1_ticks();
     if (a_running) fm1_irq_mask(FM1_IRQ_ALNK0);
     a_collect();                                       /* CPU1 must not process during the recompute */

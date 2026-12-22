@@ -5564,6 +5564,29 @@ int pxn_lp_b(pxn_model *m)
     return 1;
 }
 
+/* v52: the network as after a long silence, not as after zeros: from zeros its biases take the whole reach of its taps (about
+ * 0.1 s) to settle, heard as a thump at each capture loaded (-16 dB full scale with nothing played). With a silent input every
+ * layer's input is constant: layer by layer, one block run and its value written all over the next layer's ring */
+void pxn_settle(pxn_model *m)
+{
+    if (!m->ready) return;
+    const int mode = pxn_mode_v;
+    pxn_reset(m);
+    pxn_mode_v = 0;
+    for (int f = 0; f < PXN_N; f++) { pxn_xs[f * PXN_S] = 0; pxn_xs[f * PXN_S + 1] = PXN_ONE; pxn_u[f] = 0; }
+    memset(pxn_hs, 0, sizeof pxn_hs);
+    pxn_pc = PXN_N;
+    pxn_x = pxn_xs;
+    for (int i = 0; i < PXN_NL; i++) {
+        pxn_range_cpu(m, i, 0, PXN_N, 1, 0, &pxn_sc0);
+        int32_t *r = i + 1 < PXN_NL ? m->L[i + 1].ring : m->hring;
+        const int32_t *v = i + 1 < PXN_NL ? r : pxn_hs;
+        const int32_t a = v[0], b = v[1], c = v[2], n = (i + 1 < PXN_NL ? m->L[i + 1].len : m->hlen) + PXN_MIR;
+        for (int32_t k = 0; k < n; k++) { r[3 * k] = a; r[3 * k + 1] = b; r[3 * k + 2] = c; }
+    }
+    pxn_mode_v = mode;
+}
+
 /* times the modes on the loaded model (8 blocks of 32 frames of a test signal each), keeps the fastest: the modes
  * with the vector unit only if it is there, the two-core ones only with a helper */
 int pxn_tune(pxn_model *m, uint32_t (*ticks)(void), uint32_t t[PXN_MODES])

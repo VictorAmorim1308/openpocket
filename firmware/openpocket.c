@@ -56,7 +56,7 @@ static uint32_t ms_now(void) { return (uint32_t)(fm1_ticks() / (FM1_TICKS_PER_US
 #ifndef LCD_HW
 #define LCD_HW 1
 #endif
-#define LCD_BAUD 2u                     /* SPI1 clock = LSB / (BAUD + 1): 60 MHz / 3 = 20 MHz */
+#define LCD_BAUD 1u                     /* SPI1 clock = LSB / (BAUD + 1): 60 MHz / 2 = 30 MHz (v52; 20 before; the ST7789 takes 62) */
 #if LCD_HW
 #define LSPI_CON  (*(volatile uint32_t *)0x11D00u)
 #define LSPI_BAUD (*(volatile uint32_t *)0x11D04u)
@@ -308,7 +308,7 @@ static void fm1_fault(const fm1_crash_t *c)
 #define PH_DIR  (*(volatile uint32_t *)0x501C8u)
 #define ENC_MASK 0x3u      /* PC0=A, PC1=B */
 #ifndef OP_VERSION_NUM                  /* a test channel build (firmware/build.sh, OP_CHANNEL) sets its own number and tag */
-#define OP_VERSION_NUM "51"
+#define OP_VERSION_NUM "52"
 #endif
 #ifndef OP_TAG
 #define OP_TAG " BASS"                     /* OpenPocket Bass: shown at boot after the version */
