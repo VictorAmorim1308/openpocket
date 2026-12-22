@@ -136,6 +136,30 @@ static const char *ui_pname(int k)
     if (ui_g7()) return G7[k];
     return k > PX_NPAR ? "INPUT" : k == PX_NPAR ? "LEVEL" : px_param_name((int)ui_blk, PRESET.type[ui_blk], k);
 }
+#if PX_BASS
+/* v52: on a pedal's page MOD, DLY and REV are the three keys of what it does most: a press takes the setting and the knob
+ * turns it at once; the same key again, the next of its settings. FX is ON / OFF there. A colour for each key: its label at the
+ * foot of the screen, a dot by its knobs (and a dot of the same colour stuck by the button on the pedal) */
+#define UK_MAX 3
+static const uint16_t UK_COL[3] = {0x3E5F, 0xFEE5, 0xFAD9};           /* MOD blue, DLY yellow, REV pink */
+static const int8_t *uk_map(void)      /* settings by key: [key][up to UK_MAX], -1: none */
+{
+    static const int8_t AMP[9] = {2, 6, -1, 3, 1, -1, 4, 5, -1}, PEQ[9] = {0, -1, -1, 2, 1, 3, 4, -1, -1}, G7[9] = {0, 1, -1, 2, 3, 4, 5, 6, 7},
+        CMP[9] = {0, 3, -1, 1, 4, -1, 2, -1, -1}, CAB[9] = {1, -1, -1, 2, -1, -1, 3, 4, -1}, ANY[9] = {0, 3, -1, 1, 4, -1, 2, 5, -1};
+    static int8_t m[9];
+    const int b = (int)ui_blk, t = PRESET.type[b];
+    const int8_t *s = b == PX_B_AMP ? AMP : b == PX_B_EQ && ui_g7() ? G7 : b == PX_B_EQ && (t == PX_EQ_BASS || t == PX_EQ_PARAM) ? PEQ
+                    : b == PX_B_COMP ? CMP : b == PX_B_CAB && t == PX_CAB_IR ? CAB : ANY;
+    for (int i = 0; i < 9; i++) m[i] = s[i] < ui_np() ? s[i] : -1;
+    return m;
+}
+static int uk_of(int k) { const int8_t *m = uk_map(); for (int i = 0; i < 9; i++) if (k >= 0 && m[i] == k) return i / 3; return -1; }   /* a setting's key */
+static int uk_at(int c)                /* what key c holds: the setting the knob is on if it is one of its, else its first (-1: none) */
+{
+    const int k = ui_k_of(ui_item);
+    return k >= 0 && uk_of(k) == c ? k : uk_map()[3 * c];
+}
+#endif
 static int ui_amp_band(void) { return -1; }   /* (a test build moved the AMP's band frequencies here: they are fixed now) */
 static const char *ui_block_name(int b) { return PX_BASS_UI && b == PX_B_PITCH ? "OCTAVE" : b == PX_B_SYN ? "SYNTH" : px_block_name(b); }   /* (the documents' name) */
 
@@ -263,11 +287,30 @@ static void ui_status(const char *s, int kind)
     int ld = kind == UI_ST_LOADING && uc.screen == 0;     /* on a block page the MODEL row says it instead */
     ft_box(ST_X, uc.screen ? F_Y + 3u : 3u, ST_W, ld ? "LOADING" : s, &FT_SM, kind == UI_ST_LATE ? RED : ld || kind == UI_ST_HIGH ? UI_ACC : UI_DIM, UI_PANEL, 2);
 }
+#if PX_BASS
+static void uk_name(int k, char *o)    /* a key's setting, short: "LOW", "MID FREQ", "THRESH" */
+{
+    static const char *const PEQ[5] = {"LOW", "MID FREQ", "MID GAIN", "MID Q", "HIGH"}, *const CMP[5] = {"THRESH", "RATIO", "ATTACK", "RELEASE", "LEVEL"};
+    const int b = (int)ui_blk, t = PRESET.type[b];
+    const char *n = b == PX_B_AMP && k >= 2 && k <= 4 ? (k == 2 ? "LOW" : k == 3 ? "MID" : "HIGH")
+                  : b == PX_B_EQ && (t == PX_EQ_BASS || t == PX_EQ_PARAM) && k < 5 ? PEQ[k] : b == PX_B_COMP && k < 5 ? CMP[k] : ui_pname(k);
+    int i = 0;
+    for (; n[i] && i < 10; i++) o[i] = n[i];
+    o[i] = 0;
+}
+#endif
 static void draw_hint(int force)
 {
     int h = (int)ui_mode, alert = uc.status_kind == UI_ST_BYPASS;
     int save = !alert && h == M_CHAIN && uc.dirty;       /* EDITED shows on PLAY: the footer names SAVE */
     int key = h | alert << 4 | save << 5 | (ui_amp_band() >= 0) << 6 | ui_sub << 7 | ui_pvol << 8 | (ui_item == 1u) << 10 | (UI_MV_RM != 0) << 11;
+#if PX_BASS
+    if (UI_PAGE && !alert) {
+        key = 1 << 12;
+        for (int c = 0; c < 3; c++) key = key * 31 + uk_at(c) + 2;
+        key = key * 5 + uk_of(ui_k_of(ui_item)) + ((int)ui_blk + 16 * (int)PRESET.type[ui_blk]) * 3000000;
+    }
+#endif
     if (!force && uc.hint == key) return;
     uc.hint = key;
     if (alert) {                                         /* overload: what to do (a block page's whole footer turns red) */
@@ -278,6 +321,23 @@ static void draw_hint(int force)
         ft_box(0, F_Y + 3u, 240, t, &FT_SM, WHT, uc.screen ? C_ALERT : UI_PANEL, 1);
         return;
     }
+#if PX_BASS
+    if (UI_PAGE) {                                       /* v52: the three keys' settings, each on its colour; the one in hand full */
+        const int cur = uk_of(ui_k_of(ui_item));
+        lcd_rect(0, F_Y, 240, 1, UI_PANEL);
+        for (int c = 0; c < 3; c++) {
+            const int k = uk_at(c), in = c == cur;
+            const uint16_t bg = k < 0 ? UI_PANEL : in ? UK_COL[c] : ft_mix(UK_COL[c], BLK, 5), fg = in ? BLK : UK_COL[c];
+            char t[16]; t[0] = 0;
+            if (k >= 0) uk_name(k, t);
+            const uint32_t x = (uint32_t)c * 80u;
+            lcd_rect(x, F_Y + 1u, 1, 17, UI_PANEL); lcd_rect(x + 79u, F_Y + 1u, 1, 17, UI_PANEL);
+            lcd_rect(x + 1u, F_Y + 1u, 78, 1, bg); lcd_rect(x + 1u, F_Y + 17u, 78, 1, bg);
+            ft_box(x + 1u, F_Y + 2u, 78, t, &FT_SM, fg, bg, 1);
+        }
+        return;
+    }
+#endif
     if (save) {
         ft_box(0, F_Y + 3u, 116, ui_pvol == 2 ? "PUSH: ADD" : ui_pvol ? "PUSH: ADJUST" : "PUSH: EDIT", &FT_SM, UI_DIM, UI_PANEL, 2);
         ft_box(116, F_Y + 3u, 124, "  HOLD: SAVE", &FT_SM, UI_ACC, UI_PANEL, 0);
@@ -1025,6 +1085,7 @@ static void pg_knob(int k, uint32_t x, uint32_t y, uint32_t w, uint32_t d, uint1
     char t[16], l[12];
     pg_value(k, t);
     ui_dial(dx, y, d, v, pg_mid((int)ui_blk, k), fill, ft_mix(BLK, bg, 8), cap, bg, ink);
+    if (uk_of(k) >= 0) ui_rbox(dx, y, 7, 7, 3, UK_COL[uk_of(k)], bg);   /* (v52: the key that takes it) */
     if (d >= 72u) ft_box(dx + d / 2u - 18u, y + d / 2u - 11u, 36, t, ft_width(&FT_MD, t) <= 36u ? &FT_MD : &FT_SM, ink, cap, 1);
     else if (d >= 56u) ft_box(dx + d / 2u - 14u, y + d / 2u - 8u, 28, t, &FT_SM, ink, cap, 1);
     ft_box(x, y + d, w, pg_name(k, l), &FT_SM, sel ? WHT : ft_mix(WHT, bg, 10), bg, 1);
@@ -1047,6 +1108,7 @@ static void pg_slider(int k, uint16_t bg)
     const int w = 240 / PX_G7_N, x0 = k * w, cx = x0 + w / 2, mid = SL_Y + SL_H / 2, y0 = mid - (v - 50) * 24 / 50;
     const int hw = ed ? 11 : 9, hh = ed ? 5 : 3;
     const uint16_t col = !on ? UI_DIM : k == PX_G7_N - 1 ? WHT : BLK_COL[ui_blk], cap = sel ? UI_ACC : on ? WHT : UI_DIM, trk = ft_mix(BLK, bg, 11), tick = ft_mix(WHT, bg, 5);
+    const int uk = uk_of(k);
     lcd_win((uint32_t)x0, SL_Y, (uint32_t)w, SL_H);
     for (int y = SL_Y; y < SL_Y + SL_H; y++) for (int x = x0; x < x0 + w; x++) {
         const int dx = x > cx ? x - cx : cx - x, dy = y > y0 ? y - y0 : y0 - y, in = y >= mid - 27 && y <= mid + 27;
@@ -1054,6 +1116,7 @@ static void pg_slider(int k, uint16_t bg)
         if (dx <= hw && dy <= hh && !(dx == hw && dy == hh)) c = dy == 0 && dx < hw - 1 ? BLK : cap;
         else if (dx <= 1 && in) c = (y > y0 && y <= mid) || (y < y0 && y >= mid) ? col : trk;
         else if (y == mid && dx >= 3 && dx <= 11) c = tick;
+        else if (y >= SL_Y + SL_H - 2 && dx <= 7 && uk >= 0) c = UK_COL[uk];   /* (v52: its key's colour) */
         lcd_px(c);
     }
     lcd_end();
@@ -1996,6 +2059,18 @@ static void ui_action(int a)
         if (a == UB_PUSH) { if (UI_MV_RM) ui_push(); else ui_move_drop(); } else if (a == UB_HOME) ui_move_cancel();
         return;
     }
+#if PX_BASS
+    if (UI_PAGE && (a == UB_MOD || a == UB_DLY || a == UB_REV)) {   /* v52: a pedal's three keys */
+        const int c = a == UB_MOD ? 0 : a == UB_DLY ? 1 : 2, k = ui_k_of(ui_item);
+        const int8_t *m = uk_map() + 3 * c;
+        if (m[0] < 0) return;
+        int i = 0;
+        if (ui_mode == M_EDIT && k >= 0 && uk_of(k) == c) { while (i < UK_MAX && m[i] != k) i++; i = i + 1 < UK_MAX && m[i + 1] >= 0 ? i + 1 : 0; }
+        ui_item = (uint32_t)ui_it_of(m[i]); ui_mode = M_EDIT;
+        return;
+    }
+    if (UI_PAGE && a == UB_FX) { PRESET.on[ui_blk] ^= 1u; return; }
+#endif
     if (ui_mode == M_ADD && a != UB_PUSH) { ui_mode = M_CHAIN; if (a == UB_HOME) return; }   /* (HOME: nothing added) */
     switch (a) {
     case UB_FSUP: ui_preset_step(+1); break;

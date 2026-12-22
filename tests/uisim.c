@@ -502,6 +502,43 @@ static int bass_play(const char *d)
         CHECK(!bp_vis(v) && ui_pvol == 2, "bass: every pedal removed: the knob is on +"); shot(d, "bass_empty"); PRESET = p0; ui_blk = PX_B_COMP; full();
         ui_pvol = 1; tap(UB_HOME); CHECK(ui_mode == M_LIST, "bass: HOME on VOL: the preset list"); tap(UB_HOME); ui_pvol = 0;
     }
+    {   /* v52: on a pedal's page MOD, DLY and REV take its settings, in turn; FX is ON / OFF */
+        static const int KEY[3] = {UB_MOD, UB_DLY, UB_REV};
+        const px_preset_t p0 = PRESET;
+        static const struct { int b, t; const char *n; const char *k[3][3]; } U[8] = {
+            {PX_B_AMP, -1, "keys_amp", {{"LOW", "INPUT"}, {"MID", "GAIN"}, {"HIGH", "LEVEL"}}},
+            {PX_B_COMP, PX_CMP_VCA, "keys_comp", {{"THRESH", "RELEASE"}, {"RATIO", "LEVEL"}, {"ATTACK"}}},
+            {PX_B_EQ, PX_EQ_BASS, "keys_peq", {{"LOW"}, {"MID GAIN", "MID FREQ", "MID Q"}, {"HIGH"}}},
+            {PX_B_EQ, PX_EQ_G7, "keys_g7", {{"50 HZ", "120 HZ"}, {"400 HZ", "500 HZ", "800 HZ"}, {"4.5 KHZ", "10 KHZ", "LEVEL"}}},
+            {PX_B_PITCH, PX_PIT_OC2, "keys_oc2", {{"DIRECT"}, {"OCT 1"}, {"OCT 2"}}},
+            {PX_B_CAB, -1, "keys_cab", {{"LOW CUT"}, {"HIGH CUT"}, {0}}},
+            {PX_B_GATE, -1, "keys_gate", {{0}, {0}, {0}}},
+            {PX_B_EQ, PX_EQ_PARAM, "keys_param", {{"LOW"}, {"MID GAIN", "MID FREQ", "MID Q"}, {"HIGH"}}}};
+        for (int u = 0; u < 8; u++) {
+            char nm[16];
+            PRESET = p0; ui_blk = (uint32_t)U[u].b; if (U[u].t >= 0) PRESET.type[U[u].b] = (uint8_t)U[u].t;
+            if (U[u].t == PX_EQ_G7) px_g7_init(&PRESET);
+            PRESET.on[U[u].b] = 1; ui_pvol = 0; ui_mode = M_BLOCK; ui_item = 2; full();
+            for (int c = 0; c < 3; c++) {
+                int n = 0; while (n < 3 && U[u].k[c][n]) n++;
+                for (int i = 0; i <= n; i++) {
+                    if (!n) break;
+                    tap(KEY[c]); uk_name(ui_k_of(ui_item), nm);
+                    if (strcmp(nm, U[u].k[c][i % n]) || ui_mode != M_EDIT) { printf("bass keys: %s key %d press %d: %s, not %s\n", U[u].n, c, i, nm, U[u].k[c][i % n]); return 1; }
+                    const uint8_t was = *ui_pv(ui_k_of(ui_item)); ui_turn(was > 50 ? -1 : 1, 0);
+                    CHECK(*ui_pv(ui_k_of(ui_item)) != was, "bass keys: the knob turns it at once");
+                    ui_render();
+                }
+            }
+            for (int k = 0; k < ui_np(); k++) if (!ui_list_n(U[u].b, PRESET.type[U[u].b], k)) CHECK(uk_of(k) >= 0, "bass keys: every setting has a key");
+            tap(KEY[0]); ui_render(); shot(d, U[u].n);
+            { static uint16_t w[240 * 240]; memcpy(w, fb, sizeof w); full(); CHECK(!memcmp(w + 240 * 30, fb + 240 * 30, 240 * 210 * 2), "bass keys: the page after its keys is the page drawn whole"); }
+            tap(UB_FX); CHECK(!PRESET.on[U[u].b] && UI_PAGE && (int)ui_blk == U[u].b, "bass keys: FX: off, on its page"); tap(UB_FX); CHECK(PRESET.on[U[u].b], "bass keys: FX: on");
+            tap(UB_HOME); CHECK(ui_mode == M_CHAIN, "bass keys: HOME: back to the board");
+            tap(UB_MOD); CHECK(ui_mode == M_BLOCK && ui_blk == PX_B_EQ, "bass keys: on the board MOD opens the EQ");
+        }
+        PRESET = p0; ui_mode = M_CHAIN; ui_item = 0; full();
+    }
     /* the EQ's analyser: the sound just after the EQ, through the engine itself */
     {
         static px_engine en;

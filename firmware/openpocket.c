@@ -849,6 +849,14 @@ static void app_main(void)
 #if !AUDIO_PROBE
         px_usb_service(now);             /* web installer: handshake, update, UBOOT soft key */
         px_midi_service();               /* USB-MIDI: Program / Control Change in, the pedal's own changes out */
+#if PX_BASS
+        if (UI_PAGE) {                   /* v52: a pedal's page: the keys that do something there; FX: the pedal is on */
+            uint8_t v = 0;
+            if (PRESET.on[ui_blk]) v |= 1u << LT_FX;
+            for (int c = 0; c < 3; c++) if (uk_at(c) >= 0) v |= (uint8_t)(1u << (LT_MOD + c));
+            lights_show(v);
+        } else
+#endif
         lights_update(&PRESET, ui_mode == M_TUNER, now);   /* the button lights follow the blocks */
         if (ui_mode != M_TUNER) {        /* DSP load in the status corner: "DSP 42%", "PEAK 150%" (bypassed), "SAFE 42%" */
             static uint32_t t_cpu;
