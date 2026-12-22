@@ -448,7 +448,7 @@ static void draw_info(int force)       /* the selected block: label, model (v42:
 static void ui_dial(uint32_t x0, uint32_t y0, uint32_t n, int v, int mid, uint16_t fill, uint16_t rest, uint16_t cap, uint16_t bg, uint16_t ptr)
 {
     const float a = (225.0f - 2.7f * (float)v) * 0.0174532925f, ux = cosf(a), uy = -sinf(a);   /* the pointer (screen: y down) */
-    const float R = (float)n * 0.5f, body = R * 0.66f, ra = R - 4.5f, hw = n >= 56u ? 3.0f : 2.5f, p0 = n >= 56u ? body - 5.5f : body - 9.0f;
+    const float R = (float)n * 0.5f, body = R * 0.66f, ra = R - 4.5f, hw = n >= 50u ? 3.0f : 2.5f, p0 = n >= 50u ? body - 5.5f : body - 9.0f;
     /* v52: the square root only at the edges: a page's six knobs took it at 20,000 pixels, a wait to be seen with a capture on
      * (the audio leaves the screen a third of the CPU). Squares of: the cap's flat part and its edge, the arc's two edges */
     const float c0 = (body - 0.5f) * (body - 0.5f), c1 = (body + 0.5f) * (body + 0.5f), a0 = (ra - hw) * (ra - hw), a1 = (ra + hw) * (ra + hw);
@@ -1103,7 +1103,7 @@ static void pg_in(void)
         if (pg_ink >= 0 && (i < n) == (i < pg_ink)) continue;
         const float a = (225.0f - 270.0f * (float)i / (float)(PG_INN - 1)) * 0.0174532925f;
         const uint16_t c = in_col(3 * (i - PG_INN) + 1);
-        lcd_rect((uint32_t)((float)pg_inx + 15.5f * cosf(a) - 1.0f), (uint32_t)((float)pg_iny - 15.5f * sinf(a) - 1.0f), 3, 3, i < n ? c : ft_mix(c, 0x1082, c == GRN ? 6 : 3));
+        lcd_rect((uint32_t)((float)pg_inx + 14.5f * cosf(a) - 1.0f), (uint32_t)((float)pg_iny - 14.5f * sinf(a) - 1.0f), 3, 3, i < n ? c : ft_mix(c, 0x1082, c == GRN ? 6 : 3));
     }
     pg_ink = n; t0 = ui_now;
 }
@@ -1117,7 +1117,7 @@ static void pg_knob(int k, uint32_t x, uint32_t y, uint32_t w, uint32_t d, uint1
     const uint16_t col = BLK_COL[ui_blk], cap = ed ? UI_ACC : 0x1082, fill = on ? col : UI_DIM;
     const uint16_t ink = ed ? BLK : sel ? UI_ACC : on ? WHT : UI_DIM, tc = sel ? UI_ACC : on ? WHT : UI_DIM;   /* on the cap; under it */
     const uint32_t dx = x + (w - d) / 2u, ly = y;         /* v53: the name over the knob (the EQ: what it is of too), as on a pedal */
-    y += d < 56u ? 29u : 15u;
+    y += d < 50u ? 32u : d >= 72u ? 20u : 19u;             /* (with room between the name and its knob) */
     char t[16], l[12];
     pg_value(k, t);
     if (k > PX_NPAR) {                                    /* INPUT: its meter round the inside of the knob (pg_in): no pointer, the cap dark */
@@ -1132,9 +1132,9 @@ static void pg_knob(int k, uint32_t x, uint32_t y, uint32_t w, uint32_t d, uint1
     ui_dial(dx, y, d, v, pg_mid((int)ui_blk, k), fill, ft_mix(BLK, bg, 8), cap, bg, ink);
     if (uk_of(k) >= 0) ui_rbox(dx, y, 7, 7, 3, UK_COL[uk_of(k)], bg);   /* (v52: the key that takes it) */
     if (d >= 72u) ft_box(dx + d / 2u - 18u, y + d / 2u - 11u, 36, t, ft_width(&FT_MD, t) <= 36u ? &FT_MD : &FT_SM, ink, cap, 1);
-    else if (d >= 56u) ft_box(dx + d / 2u - 14u, y + d / 2u - 8u, 28, t, &FT_SM, ink, cap, 1);
+    else if (d >= 50u) ft_box(dx + d / 2u - 14u, y + d / 2u - 8u, 28, t, &FT_SM, ink, cap, 1);
     ft_box(x, ly, w, pg_name(k, l), &FT_SM, sel ? WHT : ft_mix(WHT, bg, 10), bg, 1);
-    if (d < 56u) {                                        /* the EQ: what the knob is of (80 HZ, FREQ...), then its value: the cap is too small */
+    if (d < 50u) {                                        /* the EQ: what the knob is of (80 HZ, FREQ...), then its value: the cap is too small */
         ft_box(x, ly + 14u, w, pg_sub(k, l), &FT_SM, ft_mix(sel ? WHT : col, bg, 11), bg, 1);
         ft_box(x, y + d, w, t, &FT_SM, tc, bg, 1);
     }
@@ -1196,7 +1196,7 @@ static void pg_gr(uint32_t x, uint32_t y, uint16_t bg)
     for (int i = 0; i < 10; i++) {
         const int on = i < n, old = i < was;
         if (was >= 0 && on == old) continue;
-        ui_rbox(x + 25u, y + 16u + (uint32_t)i * 6u, 28, 4, 1, on ? (i < 3 ? GRN : i < 6 ? YEL : UI_ACC) : ft_mix(BLK, bg, 8), bg);
+        ui_rbox(x + 25u, y + 20u + (uint32_t)i * 5u, 28, 4, 1, on ? (i < 3 ? GRN : i < 6 ? YEL : UI_ACC) : ft_mix(BLK, bg, 8), bg);
     }
     pk_key[5] = 1; last = n; t0 = ui_now;
 }
@@ -1258,20 +1258,20 @@ static void pg_draw(int force)
         }
         sp_poll();
         if (g7) { pg_g7(bg); return; }
-        for (int i = 0; i < n; i++) pg_knob(ks[i], 2u + (uint32_t)i * 47u, GR_LOW_Y, 47, 44, bg);
+        for (int i = 0; i < n; i++) pg_knob(ks[i], 2u + (uint32_t)i * 47u, GR_LOW_Y, 47, 40, bg);
         return;
     }
-    if (n <= 3) { for (int i = 0; i < n; i++) pg_knob(ks[i], (240u - (uint32_t)n * 80u) / 2u + (uint32_t)i * 80u, 94, 80, 72, bg); return; }
+    if (n <= 3) { for (int i = 0; i < n; i++) pg_knob(ks[i], (240u - (uint32_t)n * 80u) / 2u + (uint32_t)i * 80u, 92, 80, 72, bg); return; }
     if (b == PX_B_COMP) {                                  /* threshold, ratio, attack; release, level and the meter */
-        for (int i = 0; i < 5; i++) pg_knob(i, 3u + (uint32_t)(i % 3) * 78u, i > 2 ? 145u : 67u, 78, 58, bg);
-        pg_gr(159, 145, bg);
+        for (int i = 0; i < 5; i++) pg_knob(i, 3u + (uint32_t)(i % 3) * 78u, i > 2 ? 148u : 66u, 78, 54, bg);
+        pg_gr(159, 148, bg);
         return;
     }
     const int c0 = n == 4 ? 2 : 3;                         /* 4: 2 + 2, 5: 3 + 2, 6: 3 + 3 */
     for (int i = 0; i < n; i++) {
         const int r = i >= c0, c = r ? i - c0 : i, m = r ? n - c0 : c0;
         const uint32_t w = m == 2 ? 100u : 78u;
-        pg_knob(ks[i], (240u - (uint32_t)m * w) / 2u + (uint32_t)c * w, r ? 145u : 67u, w, 58, bg);
+        pg_knob(ks[i], (240u - (uint32_t)m * w) / 2u + (uint32_t)c * w, r ? 148u : 66u, w, 54, bg);
     }
     if (b == PX_B_AMP) pg_in();
 }
