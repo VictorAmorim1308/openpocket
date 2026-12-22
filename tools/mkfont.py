@@ -18,6 +18,7 @@ FONTS = [   # C name, file, size px, character set, extra tracking
     ("FT_LG", "Inter-Bold.otf", 72, " #-ABCDEFG", 0),
     ("FT_NM", "Inter-ExtraBold.otf", 26, ASCII, 0),        # v36: the preset name on the play screen
     ("FT_XL", "Inter-ExtraBold.otf", 58, "0123456789", 0),  # v36: the preset number
+    ("FT_BN", "Inter-ExtraBold.otf", 33, " !#&'+-./0123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ", 0),  # v54: the bass's preset name (others: FT_NM)
 ]
 
 def build(name, fname, size, chars, track):

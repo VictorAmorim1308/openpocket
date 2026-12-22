@@ -301,6 +301,10 @@ static void uk_name(int k, char *o)    /* a key's setting, short: "LOW", "MID FR
     o[i] = 0;
 }
 #endif
+#if PX_BASS
+/* v54: the bass's PLAY has a footer only when there is something to do that the screen does not show already */
+static int bp_hint(void) { return uc.status_kind == UI_ST_BYPASS || ui_mode == M_PVOL || ui_mode == M_ADD || ui_mode == M_MOVE || (ui_mode == M_CHAIN && uc.dirty > 0); }
+#endif
 static void draw_hint(int force)
 {
     int h = (int)ui_mode, alert = uc.status_kind == UI_ST_BYPASS;
@@ -340,11 +344,17 @@ static void draw_hint(int force)
         return;
     }
 #endif
+#if PX_BASS
+    if (save) { ft_box(0, F_Y + 3u, 240, "EDITED   HOLD PARAM: SAVE", &FT_SM, UI_ACC, UI_BG, 1); return; }
+#endif
     if (save) {
         ft_box(0, F_Y + 3u, 116, ui_pvol == 2 ? "PUSH: ADD" : ui_pvol ? "PUSH: ADJUST" : "PUSH: EDIT", &FT_SM, UI_DIM, UI_PANEL, 2);
         ft_box(116, F_Y + 3u, 124, "  HOLD: SAVE", &FT_SM, UI_ACC, UI_PANEL, 0);
         return;
     }
+#if PX_BASS
+    if (h == M_CHAIN) return;                            /* (nothing to say: bp_line has the room) */
+#endif
     const char *t = h == M_EDIT && ui_amp_band() >= 0 ? (ui_sub ? "KNOB: GAIN  PUSH: OK" : "KNOB: FREQ  PUSH: GAIN")
                   : h == M_PVOL ? (ui_pvol == 3 ? "PLAY HARD: PEAKS IN THE GREEN" : "KNOB: PRESET VOL   PUSH: OK")
                   : h == M_ADD ? "PUSH: ADD    HOME: BACK"
@@ -357,7 +367,7 @@ static void draw_hint(int force)
                   : ui_pvol ? "PUSH: ADJUST    HOME: PRESETS"
                   : PX_BASS_UI ? "PUSH: EDIT    HOME: MOVE" : "KNOB: BLOCK  PUSH: EDIT  HOME: LIST";
     const int left = uc.screen && !PX_BASS_UI;
-    ft_box(0, F_Y + 3u, left ? ST_X - 2u : 240u, t, &FT_SM, UI_DIM, UI_PANEL, left ? 0 : 1);
+    ft_box(0, F_Y + 3u, left ? ST_X - 2u : 240u, t, &FT_SM, UI_DIM, PX_BASS_UI && !uc.screen ? UI_BG : UI_PANEL, left ? 0 : 1);
 }
 
 /* ===================================================== PLAY ======== */
@@ -501,14 +511,18 @@ static void ui_dial(uint32_t x0, uint32_t y0, uint32_t n, int v, int mid, uint16
  *  | IN ==========-------------   |
  *  +------------------------------+ */
 #define BP_SY   131u                   /* the board: the pedals' top, their height (their rings 2 px outside) */
-#define BP_SH   50u
+#define BP_SH   64u
 #define BP_GAP  4u
-#define BP_LY   183u                   /* the line under it */
-#define BP_KX   168u                   /* the volume's dial: 64 x 64 */
-#define BP_KY   26u
-#define BP_MY   211u                   /* the input meter */
-#define BP_MX   30u
-#define BP_MW   204u
+#define BP_LY   (bp_hint() ? 199u : 208u)   /* the line under it: higher while the footer has something to say */
+#define BP_TX   94u                    /* the name, beside the number: one or two lines in 144 x 60 */
+#define BP_TY   32u
+#define BP_TW   144u
+#define BP_TH   60u
+#define BP_RY   98u                    /* the row of the input meter and the preset's volume, 20 px high */
+#define BP_MX   26u
+#define BP_MW   90u
+#define BP_VX   152u
+#define BP_VW   56u
 #define BP_PLUS 0xFFu
 typedef struct { uint8_t x, y, w, h; } bp_rect;
 static bp_rect bp_at[7];               /* where each shown pedal, and the +, stands */
@@ -568,16 +582,33 @@ static void bp_focus(const uint8_t *v, int n)   /* the knob is on something the 
         if (!bp_free(f)) { ui_pvol = 0; if (n) ui_blk = v[n - 1]; }
     }
 }
-static uint32_t bp_w(uint32_t b) { return b == PX_B_AMP ? 50u : b == PX_B_CAB ? 40u : b == PX_B_EQ ? 34u : b == BP_PLUS ? 24u : 30u; }
-static void bp_layout(const uint8_t *v, int n)   /* (all six: 234 px; with the + there are at most five) */
+static uint32_t bp_w(uint32_t b) { return b == PX_B_AMP ? 50u : b == PX_B_CAB ? 40u : b == PX_B_EQ ? 34u : 30u; }
+static void bp_layout(const uint8_t *v, int n)   /* a few pedals are drawn as wide as they are tall, all six (234 px) narrower */
 {
-    uint32_t w = 0, x;
-    for (int i = 0; i < n; i++) w += bp_w(v[i]) + (i ? BP_GAP : 0u);
+    uint32_t w0 = 0, w = 0, x, room = 236u - BP_GAP * (uint32_t)(n ? n - 1 : 0);
+    for (int i = 0; i < n; i++) if (v[i] == BP_PLUS) room -= 24u; else w0 += bp_w(v[i]);
+    uint32_t k = w0 ? room * 16u / w0 : 16u;             /* 16ths */
+    if (k > 21u) k = 21u;
+    for (int i = 0; i < n; i++) { bp_at[i].w = (uint8_t)(v[i] == BP_PLUS ? 24u : bp_w(v[i]) * k / 16u & ~1u); w += bp_at[i].w + (i ? BP_GAP : 0u); }
     x = w < 240u ? (240u - w) / 2u : 0u;
     lcd_rect(0, BP_SY + BP_SH / 2u - 1u, 240, 3, C_BAR);   /* one cable, from the input to the output */
-    for (int i = 0; i < n; i++) { bp_at[i].x = (uint8_t)x; bp_at[i].y = BP_SY; bp_at[i].w = (uint8_t)bp_w(v[i]); bp_at[i].h = BP_SH; x += bp_w(v[i]) + BP_GAP; }
+    for (int i = 0; i < n; i++) { bp_at[i].x = (uint8_t)x; bp_at[i].y = BP_SY; bp_at[i].h = BP_SH; x += bp_at[i].w + BP_GAP; }
 }
-static void bp_dial(uint32_t x, uint32_t y, uint16_t c, uint16_t bg) { ui_rbox(x, y, 8, 8, 4, c, bg); }
+static void bp_disc(uint32_t x, uint32_t y, uint32_t d, uint16_t c, uint16_t bg)   /* a round thing, its edge smoothed (4 x 4 points a pixel) */
+{
+    uint16_t pal[16];
+    for (uint32_t a = 0; a < 16u; a++) pal[a] = ft_mix(c, bg, a);
+    lcd_win(x, y, d, d);
+    for (uint32_t j = 0; j < d; j++) for (uint32_t i = 0; i < d; i++) {
+        uint32_t in = 0;
+        for (uint32_t q = 0; q < 16u; q++) {
+            const int dx = (int)(8u * i + 2u * (q & 3u) + 1u) - (int)(4u * d), dy = (int)(8u * j + 2u * (q >> 2) + 1u) - (int)(4u * d);
+            in += dx * dx + dy * dy <= (int)(16u * d * d);
+        }
+        lcd_px(pal[in > 15u ? 15u : in]);
+    }
+    lcd_end();
+}
 static void bp_pedal(int i, uint32_t b)
 {
     const uint32_t x = bp_at[i].x, y = bp_at[i].y, w = bp_at[i].w, h = bp_at[i].h;
@@ -594,41 +625,45 @@ static void bp_pedal(int i, uint32_t b)
         lcd_rect(x - 2u, y + h / 2u - 1u, 2, 3, C_BAR); lcd_rect(x + w, y + h / 2u - 1u, 2, 3, C_BAR);
     }
     if (plus) {
-        ui_rbox(x, y + 13u, w, 24, 6, sel ? UI_ACC : body, UI_BG);
-        lcd_rect(x + 6u, y + 24u, 12, 2, sel ? BLK : UI_ACC); lcd_rect(x + 11u, y + 19u, 2, 12, sel ? BLK : UI_ACC);
+        ui_rbox(x, y + h / 2u - 12u, w, 24, 6, sel ? UI_ACC : body, UI_BG);
+        lcd_rect(x + 6u, y + h / 2u - 1u, 12, 2, sel ? BLK : UI_ACC); lcd_rect(x + 11u, y + h / 2u - 6u, 2, 12, sel ? BLK : UI_ACC);
         return;
     }
     if (b == PX_B_AMP) {                                 /* a head: the faceplate with its knobs, the grille, the jewel */
+        const uint32_t d = w >= 60u ? 11u : 9u;
         ui_rbox(x, y, w, h, 4, on ? ft_mix(WHT, UI_BG, 3) : C_OFF, ring);
-        ui_rbox(x + 3u, y + 4u, w - 6u, 16, 3, body, on ? ft_mix(WHT, UI_BG, 3) : C_OFF);
-        for (uint32_t k = 0; k < 4u; k++) bp_dial(x + 5u + k * 11u, y + 8u, ink, body);
-        for (uint32_t k = 0; k < 7u; k++) lcd_rect(x + 5u, y + 24u + k * 3u, w - 10u, 1, on ? ft_mix(WHT, UI_BG, 6) : C_BAR);
-        bp_dial(x + w - 13u, y + 35u, on ? RED : C_BAR, C_OFF);
+        ui_rbox(x + 3u, y + 4u, w - 6u, 19, 3, body, on ? ft_mix(WHT, UI_BG, 3) : C_OFF);
+        for (uint32_t k = 0; k < 4u; k++) bp_disc(x + 5u + k * (w - 10u - d) / 3u, y + 4u + (19u - d) / 2u, d, ink, body);
+        for (uint32_t k = 0; k < 8u; k++) lcd_rect(x + 5u, y + 29u + k * 4u, w - 10u, 1, on ? ft_mix(WHT, UI_BG, 6) : C_BAR);
+        bp_disc(x + w - 16u, y + h - 15u, 10, on ? RED : C_BAR, on ? ft_mix(WHT, UI_BG, 3) : C_OFF);
         return;
     }
     if (b == PX_B_CAB) {                                 /* a cabinet: four speakers behind its grille */
+        const uint32_t d = (w - 12u) / 2u, g = (h - 6u - 2u * d) / 3u;
         ui_rbox(x, y, w, h, 4, body, ring);
         ui_rbox(x + 3u, y + 3u, w - 6u, h - 6u, 3, dark, body);
         for (uint32_t k = 0; k < 4u; k++) {
-            const uint32_t cx = x + 5u + (k & 1u) * 16u, cy = y + 9u + (k >> 1) * 17u;
-            ui_rbox(cx, cy, 14, 14, 6, on ? ft_mix(WHT, dark, 6) : C_BAR, dark);
-            ui_rbox(cx + 4u, cy + 4u, 6, 6, 3, dark, on ? ft_mix(WHT, dark, 6) : C_BAR);
+            const uint32_t cx = x + 5u + (k & 1u) * (d + 2u), cy = y + 3u + g + (k >> 1) * (d + g), e = d / 2u - 1u + (d & 1u);
+            bp_disc(cx, cy, d, on ? ft_mix(WHT, dark, 6) : C_BAR, dark);
+            bp_disc(cx + (d - e) / 2u, cy + (d - e) / 2u, e, dark, on ? ft_mix(WHT, dark, 6) : C_BAR);
         }
         return;
     }
     ui_rbox(x, y, w, h, 4, body, ring);
     if (b == PX_B_EQ) {                                  /* sliders, at their settings */
         for (uint32_t k = 0; k < 5u; k++) {
-            lcd_rect(x + 5u + k * 6u, y + 6u, 1, 22, dark);
-            lcd_rect(x + 3u + k * 6u, y + 8u + (k == 1u || k == 3u ? 9u : k == 2u ? 14u : 4u), 5, 4, ink);
+            const uint32_t sx = x + 5u + k * (w - 11u) / 4u;
+            lcd_rect(sx, y + 7u, 1, 30, dark);
+            lcd_rect(sx - 2u, y + 10u + (k == 1u || k == 3u ? 12u : k == 2u ? 19u : 5u), 5, 5, ink);
         }
     } else {                                             /* a stompbox: its knobs, its initial */
+        const uint32_t d = w >= 36u ? 12u : 10u;
         char c[2] = {b == PX_B_GATE ? 'G' : b == PX_B_PITCH ? 'O' : 'C', 0};
-        bp_dial(x + 4u, y + 5u, ink, body); bp_dial(x + w - 12u, y + 5u, ink, body);
-        ft_box(x + 6u, y + 15u, w - 12u, c, &FT_SM, ink, body, 1);
+        bp_disc(x + 4u, y + 6u, d, ink, body); bp_disc(x + w - 4u - d, y + 6u, d, ink, body);
+        if (w >= 36u) ft_box(x + 6u, y + 19u, w - 12u, c, &FT_MD, ink, body, 1); else ft_box(x + 6u, y + 22u, w - 12u, c, &FT_SM, ink, body, 1);
     }
-    ui_rbox(x + w / 2u - 6u, y + 34u, 12, 12, 5, on ? ft_mix(WHT, body, 11) : C_BAR, body);   /* the footswitch, the LED beside it */
-    lcd_rect(x + 4u, y + 38u, 3, 3, on ? RED : dark);
+    bp_disc(x + w / 2u - 7u, y + h - 20u, 14, on ? ft_mix(WHT, body, 11) : C_BAR, body);   /* the footswitch, the LED beside it */
+    lcd_rect(x + 4u, y + h - 15u, 3, 3, on ? RED : dark);
 }
 static void bp_line(int force)                           /* what the knob is on: its name, its model */
 {
@@ -643,54 +678,102 @@ static void bp_line(int force)                           /* what the knob is on:
         for (int j = 0; nm[j]; j++) key = (key ^ (uint8_t)nm[j]) * 16777619u;
     }
     key |= 1u;
-    if (!force && key == bp_pkey) return;
+    static uint32_t ly0;
+    const uint32_t ly = BP_LY;
+    if (!force && key == bp_pkey && ly == ly0) return;
+    if (force || ly != ly0) { lcd_rect(0, 199, 240, F_Y - 199u, UI_BG); if (!bp_hint()) lcd_rect(0, F_Y, 240, 18, UI_BG); else uc.hint = -1; }   /* (the footer comes or goes: the line moves) */
+    ly0 = ly;
     bp_pkey = key;
-    ft_box(8, BP_LY, 30, add ? "<" : "", &FT_MD, UI_ACC, UI_BG, 0);
-    ft_box(202, BP_LY, 30, add ? ">" : "", &FT_MD, UI_ACC, UI_BG, 2);
-    if (add || plus || vol) { ft_box(38, BP_LY, 164, add ? bp_label(b) : plus ? "ADD A PEDAL" : "PRESET VOL", &FT_MD, add ? BLK_COL[b] : WHT, UI_BG, 1); return; }
+    ft_box(8, ly, 30, add ? "<" : "", &FT_MD, UI_ACC, UI_BG, 0);
+    ft_box(202, ly, 30, add ? ">" : "", &FT_MD, UI_ACC, UI_BG, 2);
+    if (add || plus || vol) { ft_box(38, ly, 164, add ? bp_label(b) : plus ? "ADD A PEDAL" : "PRESET VOL", &FT_MD, add ? BLK_COL[b] : WHT, UI_BG, 1); return; }
     if (inp) {                                           /* "INPUT  +3.1 DB" */
         const int v = ((int)px_in_trim - 50) * 24, a = v < 0 ? -v : v;
         char t[24] = "INPUT  "; b_str(t, v < 0 ? "-" : v ? "+" : ""); b_num(t, (uint32_t)(a / 100)); b_str(t, "."); b_num(t, (uint32_t)(a % 100 / 10)); b_str(t, " DB");
-        ft_box(38, BP_LY, 164, t, &FT_MD, ui_mode == M_PVOL ? UI_ACC : WHT, UI_BG, 1);
+        ft_box(38, ly, 164, t, &FT_MD, ui_mode == M_PVOL ? UI_ACC : WHT, UI_BG, 1);
         return;
     }
     if (rm) {                                            /* "REMOVE COMP?" */
         char t[24] = "REMOVE "; b_str(t, bp_label(b)); b_str(t, "?");
-        ft_box(38, BP_LY, 164, t, &FT_MD, RED, UI_BG, 1);
+        ft_box(38, ly, 164, t, &FT_MD, RED, UI_BG, 1);
         return;
     }
-    ft_box(8, BP_LY, 104, bp_label(b), &FT_MD, on ? WHT : UI_DIM, UI_BG, 0);
-    lcd_rect(112, BP_LY, 120, 5, UI_BG);
-    ft_box(112, BP_LY + 5u, 120, mv ? "END: REMOVE" : on ? nm : "OFF", &FT_SM, mv ? UI_DIM : on ? BLK_COL[b] : UI_DIM, UI_BG, 2);
-    lcd_rect(112, BP_LY + 20u, 120, 3, UI_BG);
+    const uint32_t lw = ft_width(&FT_MD, bp_label(b)) + 10u, mw = 224u - lw;
+    const char *r = mv ? "END: REMOVE" : on ? nm : "OFF";
+    const uint16_t rc = !mv && on ? BLK_COL[b] : UI_DIM;
+    ft_box(8, ly, lw, bp_label(b), &FT_MD, on ? WHT : UI_DIM, UI_BG, 0);
+    if (!mv && ft_width(&FT_MD, r) <= mw) { ft_box(8u + lw, ly, mw, r, &FT_MD, rc, UI_BG, 2); return; }
+    lcd_rect(8u + lw, ly, mw, 5, UI_BG);                 /* (a long one: the small letters) */
+    ft_box(8u + lw, ly + 5u, mw, r, &FT_SM, rc, UI_BG, 2);
+    lcd_rect(8u + lw, ly + 20u, mw, 3, UI_BG);
+}
+static const op_font *bp_fit(char l[2][16])   /* the largest letters both lines fit in */
+{
+    static const op_font *const F[3] = {&FT_BN, &FT_NM, &FT_MD};
+    for (int i = 0; i < 3; i++) {
+        int ok = 1;
+        for (int j = 0; j < 2; j++) {
+            if (ft_width(F[i], l[j]) > BP_TW) ok = 0;
+            for (const char *c = l[j]; *c; c++) if (*c != ' ' && !ft_glyph(F[i], *c)) ok = 0;   /* (the largest has capitals only) */
+        }
+        if (ok) return F[i];
+    }
+    return 0;
+}
+static void bp_cut(const char *s, int at, int skip, char l[2][16])
+{
+    int i = 0, j = 0;
+    for (; i < at; i++) l[0][i] = s[i];
+    l[0][i] = 0;
+    for (i = at + skip; s[i]; i++) l[1][j++] = s[i];
+    l[1][j] = 0;
+}
+static void bp_name(void)              /* v54: beside the number, in one line or two (cut at the space that makes them most alike) */
+{
+    char s[16], l[2][16];
+    int n = 0, at = -1, best = 99;
+    for (int i = 0; i < 14 && PRESET.name[i]; i++) if (n || PRESET.name[i] != ' ') s[n++] = PRESET.name[i];
+    while (n && s[n - 1] == ' ') n--;
+    s[n] = 0;
+    if (n > 6) for (int i = 1; i < n - 1; i++) if (s[i] == ' ') { const int m = i > n - i - 1 ? i : n - i - 1; if (m < best) { best = m; at = i; } }
+    bp_cut(s, at < 0 ? n : at, at < 0 ? 0 : 1, l);
+    const op_font *f = bp_fit(l);
+    if (!f) { bp_cut(s, (n + 1) / 2, 0, l); f = bp_fit(l); }   /* (one long word) */
+    if (!f) f = &FT_MD;
+    const uint32_t two = l[1][0] != 0, gap = f == &FT_BN ? 5u : 0u, hh = two ? 2u * f->h + gap : f->h, y = BP_TY + (hh < BP_TH ? (BP_TH - hh) / 2u : 0u);
+    lcd_rect(BP_TX, BP_TY - 2u, BP_TW, BP_TH + 6u, UI_BG);
+    ft_box(BP_TX, y, BP_TW, l[0], f, UI_TXT, UI_BG, 0);
+    if (two) ft_box(BP_TX, y + f->h + gap, BP_TW, l[1], f, UI_TXT, UI_BG, 0);
+}
+static void bp_frame(uint32_t x, uint32_t w, uint16_t c)   /* what the knob is on, in the row of the meter and the volume: the ring a pedal gets */
+{
+    lcd_rect(x + 1u, BP_RY, w - 2u, 2, c); lcd_rect(x + 1u, BP_RY + 18u, w - 2u, 2, c);
+    lcd_rect(x, BP_RY + 1u, 2, 18, c); lcd_rect(x + w - 2u, BP_RY + 1u, 2, 18, c);
 }
 static void bp_play_top(int force)
 {
     if (force || uc.preset != cur_preset) {
         char b[4]; uint32_t n = cur_preset + 1u;
         b[0] = (char)('0' + n / 10u); b[1] = (char)('0' + n % 10u); b[2] = 0;
-        ft_box(6, 34, 80, b, &FT_XL, UI_ACC, UI_BG, 0);
+        ft_box(6, 39, 82, b, &FT_XL, UI_ACC, UI_BG, 0);
         uc.preset = cur_preset;
     }
     int nchg = force;
     for (int i = 0; i < 14; i++) if (uc.name[i] != PRESET.name[i]) nchg = 1;
-    if (nchg) {
-        ft_box(8, 92, 228, PRESET.name, ft_width(&FT_NM, PRESET.name) <= 228u ? &FT_NM : &FT_MD, UI_TXT, UI_BG, 0);
-        if (ft_width(&FT_NM, PRESET.name) > 228u) lcd_rect(8, 115, 228, 9, UI_BG);   /* (a long name: the smaller letters) */
-        for (int i = 0; i < 14; i++) uc.name[i] = PRESET.name[i];
-    }
-    int d = ui_dirty();
-    if (force || d != uc.dirty) { ft_box(92, 50, 70, d ? "EDITED" : "", &FT_SM, UI_ACC, UI_BG, 0); uc.dirty = d; }
+    if (nchg) { bp_name(); for (int i = 0; i < 14; i++) uc.name[i] = PRESET.name[i]; }
+    uc.dirty = ui_dirty();                               /* (the footer says it, with what saves it) */
     /* the preset's volume (the GT page's PRESET LVL): the knob stops on it before the pedals, PUSH adjusts it */
     static int pv_key = -1;
     const int lv = PRESET.p[PX_B_GATE][PX_PATCH_LEVEL], ed = ui_mode == M_PVOL && ui_pvol != 3, sel = ui_pvol == 1 || ed;
     const int key = lv | sel << 8 | ed << 9;
     if (force || key != pv_key) {
-        const int v = lv > 100 ? 100 : lv;
-        const uint16_t cap = ed ? UI_ACC : C_CARD, ink = ed ? BLK : sel ? UI_ACC : WHT;
-        char b[4]; num3(b, (uint32_t)v);
-        ui_dial(BP_KX, BP_KY, 64, v, 0, sel ? UI_ACC : ft_mix(UI_ACC, UI_BG, 10), C_BAR, cap, UI_BG, ink);
-        ft_box(BP_KX + 18u, BP_KY + 24u, 28, b, &FT_SM, ink, cap, 1);
+        const uint32_t v = lv > 100 ? 100u : (uint32_t)lv, w = v * BP_VW / 100u;
+        char b[4]; num3(b, v);
+        ft_box(124, BP_RY + 2u, 26, "VOL", &FT_SM, sel ? WHT : UI_DIM, UI_BG, 0);
+        if (w) lcd_rect(BP_VX, BP_RY + 6u, w, 8, UI_ACC);
+        if (w < BP_VW) lcd_rect(BP_VX + w, BP_RY + 6u, BP_VW - w, 8, C_BAR);
+        ft_box(209, BP_RY + 2u, 26, b, &FT_SM, ed ? UI_ACC : WHT, UI_BG, 2);
+        bp_frame(120, 119, ed ? UI_ACC : sel ? WHT : UI_BG);
         pv_key = key;
     }
 }
@@ -726,17 +809,16 @@ static void bp_input(int force)        /* -60..0 dB; the zone to aim at is marke
     if (db < -60) db = -60;
     if (db > 0) db = 0;
     int w = (db + 60) * (int)BP_MW / 60;
-    w -= w % 4;                                        /* (in steps of 4 px: the bar does not flicker on noise) */
+    w -= w % 3;                                        /* (30 lamps of 2 dB) */
     if (!force && w == bp_meter) return;
     if (force) {
-        ft_box(2, BP_MY - 5u, 26, "IN", &FT_SM, ed ? BLK : sel ? UI_ACC : UI_DIM, ed ? UI_ACC : UI_BG, 1);
-        const uint32_t z0 = (uint32_t)((60 + IN_LO) * (int)BP_MW / 60), z1 = (uint32_t)((60 + IN_HI) * (int)BP_MW / 60);
-        lcd_rect(BP_MX + z0, BP_MY - 3u, z1 - z0, 1, GRN); lcd_rect(BP_MX + z0, BP_MY + 8u, z1 - z0, 1, GRN);
+        ft_box(6, BP_RY + 2u, 18, "IN", &FT_SM, sel ? WHT : UI_DIM, UI_BG, 0);
+        bp_frame(1, 118, ed ? UI_ACC : sel ? WHT : UI_BG);
     }
-    for (int s = 0; s < (int)BP_MW; s += 4) {
+    for (int s = 0; s < (int)BP_MW; s += 3) {
         if (!force && bp_meter >= 0 && (s < (w < bp_meter ? w : bp_meter) || s >= (w > bp_meter ? w : bp_meter))) continue;
         const uint16_t c = in_col(s * 60 / (int)BP_MW - 60);
-        lcd_rect(BP_MX + (uint32_t)s, BP_MY, 3, 6, s < w ? c : ft_mix(c, UI_BG, 3));
+        lcd_rect(BP_MX + (uint32_t)s, BP_RY + 6u, 2, 8, s < w ? c : ft_mix(c, UI_BG, 4));
     }
     bp_meter = w;
 }
@@ -1334,7 +1416,8 @@ static void ui_render(void)
             lcd_rect(0, E_BAND, 240, 4, UI_BG);
             lcd_rect(0, E_BAND + 4u, 4, F_Y - E_BAND - 4u, UI_BG); lcd_rect(236, E_BAND + 4u, 4, F_Y - E_BAND - 4u, UI_BG);
         }
-        lcd_rect(0, F_Y, 240, 3, UI_PANEL); lcd_rect(0, F_Y + 18u, 240, 240u - F_Y - 18u, UI_PANEL);
+        const uint16_t fb = PX_BASS_UI && !scr ? UI_BG : UI_PANEL;
+        lcd_rect(0, F_Y, 240, 3, fb); lcd_rect(0, F_Y + 18u, 240, 240u - F_Y - 18u, fb);
         if (scr) { lcd_rect(ST_X - 2u, F_Y + 3u, 2, 15, UI_PANEL); lcd_rect(ST_X + ST_W, F_Y + 3u, 240u - ST_X - ST_W, 15, UI_PANEL); }
         uc.full = 0;
     }

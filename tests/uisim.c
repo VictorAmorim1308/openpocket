@@ -365,12 +365,30 @@ static int bass_play(const char *d)
             CHECK(bp_set == b0 && !memcmp(at, bp_at, sizeof at), "bass PLAY: the knob moved the pedals");
             CHECK(ui_pvol || PRESET.on[ui_blk], "bass PLAY: the knob stopped on a pedal that is off");
             for (int y = 0; y < 240; y++) for (int x = 0; x < 240; x++)      /* outside the volume, the board, its line, the footer */
-                if (fb[y * 240 + x] != was[y * 240 + x] && !(y >= 26 && y < 90 && x >= 168) && !(y >= 129 && y < 210) && !(y >= 206 && y < 222 && x < 30) && y < 222) { printf("bass PLAY: the knob changed %d,%d\n", x, y); return 1; }
+                if (fb[y * 240 + x] != was[y * 240 + x] && !(y >= 98 && y < 118) && y < 129) { printf("bass PLAY: the knob changed %d,%d\n", x, y); return 1; }
         }
         CHECK(ui_pvol == 1, "bass PLAY: the knob comes round to the VOL");
         CHECK(!memcmp(&before, &PRESET, sizeof before), "bass PLAY: browsing changes the sound");
         memcpy(was, fb, sizeof was); full();
         CHECK(!memcmp(was, fb, sizeof was), "bass PLAY: drawn in steps it differs from drawn whole");
+    }
+    {   /* v54: the names beside the number: short, two words, one long word, the widest letters, lower case */
+        static const char *const NM[8] = {"DI LIMPO", "FUNK", "FOO FIGHTERS", "HYSTERIA", "WWWWWWWWWWWWW", "Slap & Pop", "PALHETA ROCK", "MOTOWN"};
+        for (int k = 0; k < 8; k++) {
+            cur_preset = 0; load_preset(0); bp_slot = ~0u;
+            memset(PRESET.name, 0, 14); strncpy(PRESET.name, NM[k], 13);
+            for (int i = 0; i < 6; i++) PRESET.on[USED[i]] = k & 1 ? i != 1 : USED[i] == PX_B_AMP || USED[i] == PX_B_EQ;
+            if (k < 6) { ui_dirty(); ui_ref = PRESET; }
+            ui_blk = PX_B_AMP; ui_pvol = 0; ui_mode = M_CHAIN; full(); shot(d, "bass_name");
+            for (int i = 0; i < 240 * 240; i++) CHECK(fb[i] != POISON, "bass PLAY: a pixel is never drawn (name)");
+            /* nothing edited: the footer comes for the move and the volume, and goes */
+            if (k < 6) for (int m = 0; m < 2; m++) {
+                memcpy(was, fb, sizeof was);
+                if (m) { while (ui_pvol != 1) { ui_turn(-1, 0); ui_render(); } tap(UB_PUSH); ui_render(); CHECK(bp_hint(), "bass PLAY: no footer"); tap(UB_PUSH); ui_render(); while (ui_pvol || ui_blk != PX_B_AMP) { ui_turn(1, 0); ui_render(); } }
+                else { ui_move_start(); ui_render(); CHECK(bp_hint(), "bass PLAY: no footer"); ui_move_drop(); ui_render(); }
+                CHECK(!bp_hint() && !memcmp(was, fb, sizeof was), "bass PLAY: the footer leaves something behind");
+            }
+        }
     }
     CHECK(ft_width(&FT_SM, "MASTER 100") <= 84u, "bass PLAY: MASTER 100 is cut");
     /* the + adds one, HOME adds none */
