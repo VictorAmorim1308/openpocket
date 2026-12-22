@@ -3141,7 +3141,8 @@ static void ov_look(void)              /* the period: 16 of its lags a call (a c
         const float a = ov.nc[l - 1], b = ov.nc[l], c = ov.nc[l + 1];
         if (b < a || b < c) continue;
         const float k = a - 2.0f * b + c, o = k < -1e-9f ? 0.5f * (a - c) / k : 0.0f;
-        if (b - 0.25f * (a - c) * o < 0.93f * ov.bc) continue;   /* (its top, between two lags) */
+        const float t = 4.0f * ((float)l + o), hold = ov.on > 120 && t > ov.T * 0.94f && t < ov.T * 1.06f ? 0.5f : 0.8f;
+        if (b - 0.25f * (a - c) * o < hold * ov.bc) continue;   /* (its top, between two lags; the note it is on already, more easily) */
         const float T = 4.0f * ((float)l + o);
         ov.ok = T > ov.T * 0.96f && T < ov.T * 1.04f && ov.on > 240 ? ov.ok + 1 : 0;   /* (the same twice, 20 ms into the note) */
         ov.T = T;
