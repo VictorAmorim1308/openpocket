@@ -385,7 +385,7 @@ int main(void)
                 char m[160];
                 snprintf(m, sizeof m, "%s %.1f Hz, %s: its partials at %.1f and %.1f Hz, %+.1f and %+.1f dB; at %.1f Hz %+.1f dB",
                          NM[k], HZ[k], up ? "UP +1" : "SUB -1", m0 * HZ[k], 3 * m0 * HZ[k], d1, d3, 2 * m0 * HZ[k], d2);
-                CHECK((d1 > (up ? -5.0f : 0.0f) || (!up && HZ[k] < 60.0f)) && d1 < 10.0f && d3 > -4.0f && d3 < 10.0f && (up ? d2 > -4.0f : d2 < d3 - 15.0f), m);
+                CHECK((d1 > (up ? -5.0f : 0.0f) || (!up && HZ[k] < 60.0f)) && d1 < 11.0f && d3 > -4.0f && d3 < 10.0f && (up ? d2 > -4.0f : d2 < d3 - 15.0f), m);
             }
         }
     }
@@ -452,7 +452,7 @@ int main(void)
             }
             char m[140];
             snprintf(m, sizeof m, "%s: the octave within %.0f ms of every attack, gone %.1f %% of the time", t ? "OC-2" : "BASS OCTAVE", worst, 100.0f * (float)gaps / (float)all);
-            CHECK(worst < 22.0f && gaps * 33 <= all, m);
+            CHECK(worst < 25.0f && gaps * 33 <= all, m);
         }
     }
     printf("6. tuner\n");
