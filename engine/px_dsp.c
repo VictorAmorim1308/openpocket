@@ -1088,7 +1088,7 @@ static void rc_dyn(px_engine *e)
 #define OV_P5  0.0f
 #define OV_P7  2.618f
 #define OV_AG  0.02f                   /* two looks at a new note agree when they are this near, */
-#define OV_SURE 0.8f                   /* each at least this like itself, */
+#define OV_SURE 0.7f                   /* each at least this like itself, */
 #define OV_WMIN 16                     /* over 5 ms or more */
 #define OV_PRE 1.7f                    /* the string's lows before that, beside the wave */
 #define OV_TK  0.25f                   /* how much each period counts in the tuning */
@@ -3165,7 +3165,8 @@ static void ov_look(void)              /* the period: 16 of its lags a call (a c
             const float k = a - 2.0f * b + c, o = k < -1e-9f ? 0.5f * (a - c) / k : 0.0f;
             if (b - 0.25f * (a - c) * o < 0.85f * ov.bc) continue;
             const float T = 4.0f * ((float)l + o);     /* (two looks have to agree: the pluck itself looks like another note) */
-            if (T > ov.Tn * (1.0f - OV_AG) && T < ov.Tn * (1.0f + OV_AG)) { ov.T = ov.Ts = T; ov.ok = 1; }
+            const float ag = T > ov.fs / 46.0f ? 0.05f : OV_AG;   /* (a low E settles slowly) */
+            if (T > ov.Tn * (1.0f - ag) && T < ov.Tn * (1.0f + ag)) { ov.T = ov.Ts = T; ov.ok = 1; }
             ov.Tn = T;
             break;
         }
@@ -3328,7 +3329,11 @@ static __attribute__((noinline)) void oct_run(px_engine *e, float *xb, int n, fl
                     ov.sure += ((ov.lock ? 1.0f : 0.0f) - ov.sure) * 0.01f;
                     if (ov.sure < 0.05f) ov.ph = 0.5f * ((float)ov.f1 + (ov.since < ov.T ? ov.since / ov.T : 1.0f));   /* (starts where the string's octave is) */
                     ov.ph += 0.5f / ov.Ts; if (ov.ph >= 1.0f) ov.ph -= 1.0f;
-                    const float a = 6.2831853f * ov.ph, w = OV_A1 * sinf(a) + ov.a3 * sinf(3.0f * a + OV_P3) + ov.a5 * sinf(5.0f * a + OV_P5) + ov.a7 * sinf(7.0f * a + OV_P7);
+                    /* under some 65 Hz (a low E's octave is 20 Hz, which no speaker gives) the upper partials come up, as they do in
+                     * the pedal, whose filter stays where it is: the ear makes the low one out of them */
+                    float lo = (ov.Ts - ov.fs / 65.0f) / (ov.fs / 41.0f - ov.fs / 65.0f); lo = lo < 0.0f ? 0.0f : lo > 1.3f ? 1.3f : lo;
+                    const float a = 6.2831853f * ov.ph, w = OV_A1 * sinf(a) + ov.a3 * (1.0f + 0.4f * lo) * sinf(3.0f * a + OV_P3)
+                        + ov.a5 * (1.0f + 1.0f * lo) * sinf(5.0f * a + OV_P5) + ov.a7 * (1.0f + 2.0f * lo) * sinf(7.0f * a + OV_P7);
                     y[0] += (ov.amp1 * OV_AMP * w - y[0]) * ov.sure;
                 }
                 ov.fw[1] += (y[0] - ov.fw[1]) * 0.15f;  /* (OC-2: its second divider after its first one's filter) */
