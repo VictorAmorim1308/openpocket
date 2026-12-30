@@ -61,6 +61,10 @@ try {
   await p.waitForTimeout(700);
   const q7 = (await state()).preset.p;
   ok(q7[9][0] === 80 && q7[8].every((v) => v === 50) && q7[9][1] === 50 && q7[9][2] === 50 && q7[10][1] === 77, `GEB-7: 4.5 kHz set in the editor is set on the pedal, the others flat [${q7[8]} ${q7[9]} ${q7[10]}]`);
+  await p.locator("#tiles .g-eq select.tsw").selectOption({ label: "GEB-7 MOD" });
+  await p.waitForTimeout(600);
+  const nm = await p.locator("#params").innerText(), qm = (await state()).preset.p;
+  ok(/250 HZ/i.test(nm) && /1\.5 KHZ/i.test(nm) && !/400 HZ|800 HZ/i.test(nm) && qm[9][0] === 80, "GEB-7 MOD: 250 Hz and 1.5 kHz, the settings kept");
   if (process.env.SHOT) await p.locator("#block").screenshot({ path: process.env.SHOT });
   const lit = await p.evaluate(() => { const d = document.querySelector("#simdock canvas").getContext("2d").getImageData(0, 0, 240, 240).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) n++; return n; });
   ok(lit > 5000, "the dock shows the pedal's screen");

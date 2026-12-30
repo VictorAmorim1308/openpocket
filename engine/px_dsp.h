@@ -37,7 +37,7 @@ enum { PX_B_GATE, PX_B_COMP, PX_B_PITCH, PX_B_SFX, PX_B_DRIVE, PX_B_AMP, PX_B_CA
 #define PX_NPAR 5
 int px_block_used(int b);
 int px_type_fixed(int b);
-int px_type_shown(int b, int t);                       /* 0: a type taken out of the choice (Bass: COMP is one compressor, EQ three types) */
+int px_type_shown(int b, int t);                       /* 0: a type taken out of the choice (Bass: COMP is one compressor, EQ four types) */
 extern volatile float px_comp_gr;                      /* what the compressor takes off now, dB (its page's meter) */
 /* OpenPocket Bass: the AMP's 6th setting, LEVEL (+-12 dB), is kept in an unused block's first setting (presets keep 5 a block) */
 #define PX_AMP_LVL_B PX_B_SFX
@@ -79,7 +79,7 @@ enum { PX_CAB_112JN, PX_CAB_212BLUE, PX_CAB_412GB, PX_CAB_412T75, PX_CAB_412V30,
 #define PX_IR_TAPS 2000
 enum { PX_SYN_ORGAN, PX_SYN_CHURCH, PX_SYN_STRINGS, PX_SYN_CHOIR, PX_SYN_MONO, PX_SYN_PWM, PX_SYN_BASS,
        PX_SYN_12STR, PX_SYN_ACOUSTIC, PX_SYN_SITAR, PX_SYN_BARI, PX_SYN_COUNT };
-enum { PX_EQ_5BAND, PX_EQ_GEQ, PX_EQ_PARAM, PX_EQ_BASS, PX_EQ_G7, PX_EQ_COUNT };   /* BASS PEQ: OpenPocket Bass */
+enum { PX_EQ_5BAND, PX_EQ_GEQ, PX_EQ_PARAM, PX_EQ_BASS, PX_EQ_G7, PX_EQ_G7M, PX_EQ_COUNT };   /* BASS PEQ: OpenPocket Bass */
 enum { PX_MOD_CHORUS, PX_MOD_DIMENSION, PX_MOD_FLANGER, PX_MOD_PHASE90, PX_MOD_STONE, PX_MOD_UNIVIBE,
        PX_MOD_OPTOTREM, PX_MOD_BIASTREM, PX_MOD_HARMTREM, PX_MOD_ROTARY, PX_MOD_VIBRATO,
        PX_MOD_BASSCHO, PX_MOD_COUNT };   /* BASS CHORUS (OpenPocket Bass): the lows below X-OVER stay dry */
@@ -130,7 +130,8 @@ extern volatile unsigned char px_an_on;
  * blocks that the bass chain does not use (MOD 0..4, DELAY 0..2), so the other EQ types keep theirs; REVERB 1 and 2 mark them
  * as written. Unmarked (another use left something there): all in the middle, 0 dB. */
 #define PX_G7_N 8
-extern const float px_g7_hz[PX_G7_N - 1];
+#define PX_EQ_IS7(t) ((t) == PX_EQ_G7 || (t) == PX_EQ_G7M)   /* GEB-7 MOD (v56): the same with 400 Hz at 250 and 800 at 1.5 kHz; the same 8 settings */
+const float *px_g7_hz(int t);                        /* the bands of type t */
 int  px_g7_get(const px_preset_t *p, int k);          /* setting k, 0..100 (50: 0 dB) */
 void px_g7_init(px_preset_t *p);                      /* before one is written: marks them, all 50 if they were not */
 unsigned char *px_g7_at(px_preset_t *p, int k);       /* where it is kept */

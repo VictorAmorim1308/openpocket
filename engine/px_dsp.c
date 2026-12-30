@@ -509,7 +509,7 @@ static const char *const PN_GEQ[] = {"80 HZ", "240 HZ", "750 HZ", "2.2 KHZ", "6.
 static const char *const PN_PEQ[] = {"LOW 100 HZ", "MID FREQ", "MID GAIN", "MID Q", "HIGH 5 KHZ"};   /* (the shelves' corners) */
 static const char *const PN_BPEQ[] = {"LOW 80 HZ", "MID FREQ", "MID GAIN", "MID Q", "HIGH 3.5 KHZ"};
 static const tdef T_EQ[PX_EQ_COUNT] = {{"5 BAND", 5, PN_EQ5}, {"GRAPHIC 5", 5, PN_GEQ}, {"PARAMETRIC", 5, PN_PEQ},
-    {"BASS PEQ", 5, PN_BPEQ}, {"GEB-7", 0, 0}};   /* (GEB-7: px_g7_*) */   /* OpenPocket Bass: low shelf 80 Hz, mid 40 Hz..4 kHz, high shelf 3.5 kHz */
+    {"BASS PEQ", 5, PN_BPEQ}, {"GEB-7", 0, 0}, {"GEB-7 MOD", 0, 0}};   /* (GEB-7: px_g7_*) */   /* OpenPocket Bass: low shelf 80 Hz, mid 40 Hz..4 kHz, high shelf 3.5 kHz */
 
 /* ========================================================== modulation ===== */
 static const char *const PN_RDM[] = {"RATE", "DEPTH", "MIX"};
@@ -1968,8 +1968,9 @@ static void rc_cab(px_engine *e)
     e->cab_n = n;
 }
 
-const float px_g7_hz[PX_G7_N - 1] = {50.0f, 120.0f, 400.0f, 500.0f, 800.0f, 4500.0f, 10000.0f};
-static const float G7_Q[PX_G7_N - 1] = {1.1f, 1.1f, 1.7f, 1.7f, 1.5f, 1.0f, 1.0f};   /* (the mids narrower: they stand close) */
+static const float G7_HZ[2][PX_G7_N - 1] = {{50.0f, 120.0f, 400.0f, 500.0f, 800.0f, 4500.0f, 10000.0f}, {50.0f, 120.0f, 250.0f, 500.0f, 1500.0f, 4500.0f, 10000.0f}};
+static const float G7_Q[2][PX_G7_N - 1] = {{1.1f, 1.1f, 1.7f, 1.7f, 1.5f, 1.0f, 1.0f}, {1.1f, 1.2f, 1.4f, 1.3f, 1.1f, 1.0f, 1.0f}};   /* (narrower where they stand close) */
+const float *px_g7_hz(int t) { return G7_HZ[t == PX_EQ_G7M]; }
 #define G7_ON(p) ((p)->p[PX_B_REVERB][1] == 77u && (p)->p[PX_B_REVERB][2] == 33u)
 unsigned char *px_g7_at(px_preset_t *p, int k) { return k < 5 ? &p->p[PX_B_MOD][k] : &p->p[PX_B_DELAY][k - 5]; }
 int px_g7_get(const px_preset_t *p, int k)
@@ -1990,8 +1991,8 @@ static int eq_design(const px_preset_t *p, float sr, px_bq *eq)   /* the EQ bloc
     const uint8_t *q = p->p[PX_B_EQ];
     int t = p->type[PX_B_EQ] % PX_EQ_COUNT;
 #define EQDB(k) ((f01(q[k]) - 0.5f) * 24.0f)
-    if (PX_BASS && t == PX_EQ_G7) {                   /* (LEVEL: in the first filter's gain) */
-        for (int k = 0; k < PX_G7_N - 1; k++) bq_peak(&eq[k], sr, px_g7_hz[k], G7_Q[k], (float)(px_g7_get(p, k) - 50) * 0.3f);
+    if (PX_BASS && PX_EQ_IS7(t)) {                   /* (LEVEL: in the first filter's gain) */
+        for (int k = 0; k < PX_G7_N - 1; k++) bq_peak(&eq[k], sr, px_g7_hz(t)[k], G7_Q[t == PX_EQ_G7M][k], (float)(px_g7_get(p, k) - 50) * 0.3f);
         const float g = powf(10.0f, (float)(px_g7_get(p, PX_G7_N - 1) - 50) * 0.3f * 0.05f);
         eq[0].b0 *= g; eq[0].b1 *= g; eq[0].b2 *= g;
         n = PX_G7_N - 1;
@@ -2457,7 +2458,7 @@ int px_type_shown(int b, int t)
 {
 #if PX_BASS
     if (b == PX_B_COMP) return t == PX_CMP_VCA;
-    if (b == PX_B_EQ) return t == PX_EQ_PARAM || t == PX_EQ_BASS || t == PX_EQ_G7;
+    if (b == PX_B_EQ) return t == PX_EQ_PARAM || t == PX_EQ_BASS || PX_EQ_IS7(t);
 #endif
     (void)b; (void)t;
     return 1;
@@ -2473,14 +2474,14 @@ void px_preset_fix(px_preset_t *p)
         px_bq o[10], f[10];
         float want[PX_G7_N - 1], v[PX_G7_N - 1];
         const int no = eq_design(p, PX_SR, o);
-        for (int k = 0; k < PX_G7_N - 1; k++) { want[k] = 0.0f; for (int i = 0; i < no; i++) want[k] += px_bq_db(&o[i], px_g7_hz[k]); v[k] = 0.0f; }
+        for (int k = 0; k < PX_G7_N - 1; k++) { want[k] = 0.0f; for (int i = 0; i < no; i++) want[k] += px_bq_db(&o[i], px_g7_hz(PX_EQ_G7)[k]); v[k] = 0.0f; }
         p->type[PX_B_EQ] = PX_EQ_G7;
         p->p[PX_B_REVERB][1] = 0; px_g7_init(p);
         for (int it = 0; it < 12; it++) {
             const int n = eq_design(p, PX_SR, f);
             for (int k = 0; k < PX_G7_N - 1; k++) {
                 float is = 0.0f;
-                for (int i = 0; i < n; i++) is += px_bq_db(&f[i], px_g7_hz[k]);
+                for (int i = 0; i < n; i++) is += px_bq_db(&f[i], px_g7_hz(PX_EQ_G7)[k]);
                 v[k] += (want[k] - is) * 0.5f;
             }
             for (int k = 0; k < PX_G7_N - 1; k++) *px_g7_at(p, k) = knob_of(50.0f + v[k] / 0.3f);

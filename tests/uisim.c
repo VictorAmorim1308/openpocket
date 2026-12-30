@@ -491,6 +491,17 @@ static int bass_play(const char *d)
             {
                 px_bq f[10]; CHECK(px_tone_bq(b, &PRESET, f) == 7, "GEB-7: seven filters");
             }
+            {   /* v56: GEB-7 MOD: 250 Hz and 1.5 kHz, the same settings */
+                static px_preset_t q; q = PRESET;
+                PRESET.type[b] = PX_EQ_G7M; ui_render(); memcpy(was, fb, sizeof was); shot(d, "bass_g7m"); full(); CHECK(!memcmp(was, fb, sizeof was), "GEB-7 MOD: the type changed, drawn whole");
+                CHECK(!strcmp(ui_pname(2), "250 HZ") && !strcmp(ui_pname(4), "1.5 KHZ") && !strcmp(ui_pname(3), "500 HZ") && *ui_pv(2) == *px_g7_at(&PRESET, 2), "GEB-7 MOD: its names and settings");
+                for (int k = 0; k < PX_G7_N; k++) CHECK(ft_width(&FT_SM, SL_LB[k]) <= 240u / PX_G7_N, "GEB-7 MOD: the names fit");
+                for (int k = 0; k < PX_G7_N; k++) *px_g7_at(&PRESET, k) = 50;
+                *px_g7_at(&PRESET, 2) = 90; *px_g7_at(&PRESET, 4) = 10;
+                px_bq f[10]; const int n = px_tone_bq(b, &PRESET, f); float a = 0, c = 0; for (int i = 0; i < n; i++) { a += px_bq_db(&f[i], 250.0f); c += px_bq_db(&f[i], 1500.0f); }
+                CHECK(n == 7 && a > 11.0f && a < 13.0f && c < -11.0f && c > -13.0f, "GEB-7 MOD: +12 dB at 250 Hz, -12 at 1.5 kHz");
+                PRESET = q; full();
+            }
             ui_item = 5; ui_render(); shot(d, "bass_g7_sel"); ui_push(); ui_render(); shot(d, "bass_g7_edit"); ui_push(); ui_item = 9; ui_render(); shot(d, "bass_g7_level");
             PRESET = p0; full();
         }

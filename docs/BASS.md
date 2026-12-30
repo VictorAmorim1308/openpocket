@@ -11,6 +11,7 @@ Os outros blocos continuam no firmware, só que desligados nos presets de baixo.
 | Onde | O quê |
 | --- | --- |
 | EQ, tipo **BASS PEQ** | LOW (shelf em 80 Hz, ±12 dB) · MID FREQ (**40 Hz a 4 kHz**) · MID GAIN (±12 dB) · MID Q (0.4 a 6.0) · HIGH (shelf em 3,5 kHz, ±12 dB). O PARAMETRIC original só descia até 150 Hz. |
+| EQ, tipos **GEB-7** e **GEB-7 MOD** | Sete bandas e LEVEL, ±15 dB. GEB-7: 50 · 120 · 400 · 500 · 800 Hz · 4,5 · 10 kHz. GEB-7 MOD (v56): 50 · 120 · **250** · 500 Hz · **1,5** · 4,5 · 10 kHz. Os dois usam os mesmos ajustes do preset: trocar de tipo mantém os sliders onde estão. |
 | CAB, tipo **USER IR** | Ganhou **BLEND** (0 = só amp+IR, 100 = só a outra fonte) e **BLEND SRC**, que escolhe a fonte: **DI** é o baixo limpo pego na entrada do amp, então o BLEND doseia o amp e o IR juntos. **AMP** é a saída do amp sem o IR, então o BLEND doseia só a caixa. **DI INV** e **AMP INV** são as mesmas fontes com a polaridade invertida. |
 | PITCH, tipo **BASS OCTAVE** | Oitavador: uma oitava de timbre fixo, medido no pedal clássico de 1982, que segue a nota, a hora e a força da sua corda (v55). **DRY · SUB −1 · UP +1 · SUB TONE** (o brilho do sub, 80 Hz a 1 kHz) |
 | MOD, tipo **BASS CHORUS** | RATE · DEPTH · MIX · **X-OVER** (50 a 500 Hz). Abaixo do X-OVER o grave passa seco, no estilo dos chorus de baixo. |

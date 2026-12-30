@@ -120,7 +120,7 @@ static void ui_invalidate(void) { uc.full = 1; }
 #define UI_MAXROW (PX_NPAR + 1)
 static int ui_many(int b) { int n = 0; for (int t = 0; t < px_ntypes(b); t++) n += px_type_shown(b, t); return n > 1 && px_type_fixed(b) < 0; }   /* a type to choose */
 static int ui_fixed(void) { return px_type_fixed((int)ui_blk) >= 0; }
-static int ui_g7(void) { return PX_BASS_UI && ui_blk == PX_B_EQ && PRESET.type[PX_B_EQ] == PX_EQ_G7; }   /* the EQ of seven bands: 8 settings, kept apart (px_g7_*) */
+static int ui_g7(void) { return PX_BASS_UI && ui_blk == PX_B_EQ && PX_EQ_IS7(PRESET.type[PX_B_EQ]); }   /* the EQ of seven bands: 8 settings, kept apart (px_g7_*) */
 static int ui_np(void) { return ui_g7() ? PX_G7_N : px_nparams((int)ui_blk, PRESET.type[ui_blk]) + (!PX_BASS_UI ? 0 : ui_blk == PX_B_AMP ? 2 : ui_blk == PX_B_GATE ? -1 : 0); }   /* (Bass: the AMP's LEVEL and INPUT; not the GATE's PRESET LVL, PLAY's dial) */
 static int ui_nitems(void) { return (ui_fixed() ? 1 : 2) + ui_np(); }   /* 0 = type, 1 = on/off, 2.. = parameters */
 static int ui_k_of(uint32_t it) { return ui_fixed() ? (it == 0u ? 0 : it >= 2u ? (int)it - 1 : -1) : it >= 2u ? (int)it - 2 : -1; }
@@ -135,7 +135,7 @@ static uint8_t *ui_pv(int k)
 static const char *ui_pname(int k)
 {
     static const char *const G7[PX_G7_N] = {"50 HZ", "120 HZ", "400 HZ", "500 HZ", "800 HZ", "4.5 KHZ", "10 KHZ", "LEVEL"};
-    if (ui_g7()) return G7[k];
+    if (ui_g7()) return PRESET.type[PX_B_EQ] == PX_EQ_G7M && (k == 2 || k == 4) ? (k == 2 ? "250 HZ" : "1.5 KHZ") : G7[k];
     return k > PX_NPAR ? "INPUT" : k == PX_NPAR ? "LEVEL" : px_param_name((int)ui_blk, PRESET.type[ui_blk], k);
 }
 #if PX_BASS
@@ -1102,7 +1102,7 @@ static int eq_marks(float *hz, float *alo, float *ahi)
     const uint8_t *q = PRESET.p[PX_B_EQ];
     static const float B5[5] = {100.0f, 400.0f, 1000.0f, 2500.0f, 6000.0f}, BG[5] = {80.0f, 240.0f, 750.0f, 2200.0f, 6600.0f};
     *alo = *ahi = 0.0f;
-    if (t == PX_EQ_G7) { for (int i = 0; i < PX_G7_N - 1; i++) hz[i] = px_g7_hz[i]; return PX_G7_N - 1; }
+    if (PX_EQ_IS7(t)) { for (int i = 0; i < PX_G7_N - 1; i++) hz[i] = px_g7_hz(t)[i]; return PX_G7_N - 1; }
     if (t == PX_EQ_5BAND || t == PX_EQ_GEQ) { for (int i = 0; i < 5; i++) hz[i] = t == PX_EQ_5BAND ? B5[i] : BG[i]; return 5; }
     const int bass = t == PX_EQ_BASS;
     const float x = (float)q[1] * 0.01f, fm = bass ? 40.0f * powf(100.0f, x) : 150.0f * powf(33.0f, x);
@@ -1231,7 +1231,8 @@ static void pg_knob(int k, uint32_t x, uint32_t y, uint32_t w, uint32_t d, uint1
  * PARA knob is on has its cap amber, larger and ringed dark while it is being set. Its value: the line under them all */
 #define SL_Y 132
 #define SL_H 60
-static const char *const SL_LB[PX_G7_N] = {"50", "120", "400", "500", "800", "4.5K", "10K", "VOL"};
+static const char *const SL_LBS[2][PX_G7_N] = {{"50", "120", "400", "500", "800", "4.5K", "10K", "VOL"}, {"50", "120", "250", "500", "1.5K", "4.5K", "10K", "VOL"}};
+#define SL_LB SL_LBS[PRESET.type[PX_B_EQ] == PX_EQ_G7M]
 static void pg_slider(int k, uint16_t bg)
 {
     const int sel = (int)ui_item == ui_it_of(k), ed = sel && ui_mode == M_EDIT, on = PRESET.on[ui_blk] != 0, v = px_g7_get(&PRESET, k);
@@ -1331,7 +1332,7 @@ static void pg_draw(int force)
     else for (int k = 0; k < ui_np(); k++) if (!ui_list_n(b, t, k)) ks[n++] = k;
     if (eq) {
         const uint8_t *q = PRESET.p[b];
-        const int k = ui_k_of(ui_item), g7 = t == PX_EQ_G7, five = t == PX_EQ_5BAND || t == PX_EQ_GEQ || g7, ed = ui_mode == M_EDIT;
+        const int k = ui_k_of(ui_item), g7 = PX_EQ_IS7(t), five = t == PX_EQ_5BAND || t == PX_EQ_GEQ || g7, ed = ui_mode == M_EDIT;
         const int sel = k < 0 || (g7 && k == PX_G7_N - 1) ? -1 : five ? k : k == 0 ? 0 : k == 4 ? 2 : 1;
         uint32_t key = 2166136261u;
         for (int i = 0; i < PX_NPAR; i++) key = (key ^ q[i]) * 16777619u;
